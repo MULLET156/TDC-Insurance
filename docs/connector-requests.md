@@ -66,6 +66,6 @@ Common safety, every tool:
 
 | # | Request | Filed as | State |
 |---|---|---|---|
-| 1 | Insurance preset and demo test key | [opendental-claude#54](https://github.com/MULLET156/opendental-claude/issues/54) | open |
-| 2 | Reports `insurance_coverage`, `insurance_benefits`, `insurance_verified` | [opendental-claude#55](https://github.com/MULLET156/opendental-claude/issues/55) | open |
-| 3 | Write tools `insurance-tools.js` | [opendental-claude#56](https://github.com/MULLET156/opendental-claude/issues/56) | open |
+| 1 | Insurance preset and demo test key | [opendental-claude#54](https://github.com/MULLET156/opendental-claude/issues/54) | picked up (2nd) |
+| 2 | Reports `insurance_coverage`, `insurance_benefits`, `insurance_verified` | [opendental-claude#55](https://github.com/MULLET156/opendental-claude/issues/55) | picked up (1st) |
+| 3 | Write tools `insurance-tools.js` | [opendental-claude#56](https://github.com/MULLET156/opendental-claude/issues/56) | picked up (3rd); writes tested on 8133 before release |
