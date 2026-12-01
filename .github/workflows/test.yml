@@ -1,0 +1,69 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+  look:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No fonts from outside sites, no inline scripts (DESIGN.md §3, CONTRACT §6)
+        run: |
+          if grep -rInE "fonts\.(googleapis|gstatic)\.com|use\.typekit|fonts\.bunny|@import url\(['\"]?https?:" lib public; then
+            echo "::error::Fonts must come from /shared/fonts/, never from an outside site."; exit 1
+          fi
+          if grep -rInE "<script>[^<]|<script [^>]*>[^<]| on(click|load|submit|change)=" lib/pages.js; then
+            echo "::error::No inline scripts or on…= attributes."; exit 1
+          fi
+          echo "ok"
+  demo:
+    # Insurance against the shared demo Open Dental and the real gateway (CONTRACT §1),
+    # checked with the Dashboard's contract checker. Invented patients only;
+    # TDC_DEMO_ONLY=on refuses anything else. Until the gateway has an "insurance" key
+    # (opendental-claude#54) this uses the demo's published "dev" test key.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: MULLET156/opendental-claude, path: _od }
+      - uses: actions/checkout@v4
+        with: { repository: MULLET156/TDC-Dental-Dashboard, path: _dash }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Start the demo Open Dental and the gateway
+        run: |
+          (cd _od && npm run demo -- --fresh > ../demo.log 2>&1 &)
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8787/health && break; sleep 1; done
+          curl -s http://127.0.0.1:8787/health | grep -q '"opendental":"demo"'
+      - name: Start Insurance (demo only)
+        run: |
+          KEY=$(grep -o 'odg_test_insurance[A-Za-z0-9_]*' demo.log | head -1)
+          [ -n "$KEY" ] || KEY=$(grep -o 'odg_test_dev[A-Za-z0-9_]*' demo.log | head -1)
+          [ -n "$KEY" ] || { echo "::error::The demo printed no test key"; exit 1; }
+          echo "::add-mask::$KEY"
+          SECRET=$(openssl rand -hex 32); echo "::add-mask::$SECRET"
+          printf 'TDC_DEMO_ONLY=on\nPORT=3108\nGATEWAY_URL=http://127.0.0.1:8787\nGATEWAY_KEY=%s\nMODULE_SECRET=%s\n' "$KEY" "$SECRET" > .env
+          (node server.js > insurance.log 2>&1 &)
+          for i in $(seq 1 30); do grep -q 'Open Dental: the demo database' insurance.log && break; sleep 1; done
+          grep -q 'Open Dental: the demo database' insurance.log
+      - name: Contract check against the demo
+        run: node _dash/scripts/check-module.js http://127.0.0.1:3108 --env "$PWD/.env"
+      - name: Pages answer with demo data
+        run: node ci/demo-pages.js http://127.0.0.1:3108 .env
+      - name: Logs (no keys or patient names)
+        if: always()
+        run: tail -n 20 insurance.log | cut -c1-200
