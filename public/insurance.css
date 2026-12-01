@@ -1,0 +1,66 @@
+/* Insurance: layout only. Colours, fonts, buttons, rows, tables and fields come
+   from the Dashboard's /shared/tdc.css (DESIGN.md); only --tdc-* variables here. */
+
+.ins-grow { flex: 1; min-width: 0; }
+.ins-mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+.ins-big { display: block; font-size: 28px; font-weight: 700; }
+.ins-list { margin: 6px 0 12px; padding-left: 20px; }
+.ins-list li { margin: 4px 0; }
+.ins-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.ins-empty { border: 2px dashed var(--tdc-line); border-radius: 10px; padding: 16px; margin: 12px 0; }
+.ins-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 16px; }
+.ins-sticky { position: sticky; bottom: 0; background: var(--tdc-bg); padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); }
+.tdc-find button { flex: none; }
+/* Phones: the shell's bottom tab bar is fixed there, so the Confirm row sits at the end of the form instead. */
+@media (max-width: 640px) { .ins-sticky { position: static; padding-bottom: 12px; } }
+
+/* Breakdown */
+.ins-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.ins-plan h3 { margin: 0; }
+.ins-plan h4 { margin: 14px 0 4px; }
+.ins-plan-head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+.ins-max { display: grid; gap: 6px; margin: 8px 0 12px; }
+.ins-meter { width: 100%; max-width: 360px; }
+.ins-kv th { width: 42%; text-align: left; font-weight: 600; }
+.ins-verify { display: grid; gap: 8px; margin-top: 16px; }
+
+/* Reading a card or document: the photo beside the fields (side by side when there's room). */
+.ins-read { display: grid; gap: 16px; }
+@media (min-width: 900px) { .ins-read.ins-checking.ins-with-photo { grid-template-columns: minmax(280px, 2fr) 3fr; align-items: start; } }
+.ins-read.ins-checking #ins-read-form { display: none; }
+.ins-preview { margin: 0; position: sticky; top: 8px; }
+.ins-preview img { display: block; max-width: 100%; height: auto; border-radius: 8px; }
+.ins-file input[type=file] { display: block; margin-top: 6px; min-height: 44px; }
+.ins-status { min-height: 1.5em; font-weight: 600; }
+
+/* Draft / check form */
+.ins-draft fieldset { border: 1px solid var(--tdc-line); border-radius: 10px; padding: 12px 16px; margin: 0 0 16px; background: var(--tdc-surface); }
+.ins-draft legend { font-weight: 700; padding: 0 6px; }
+.ins-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; }
+.ins-grid label { display: grid; gap: 4px; }
+.ins-draft .ins-radio, .tdc-form .ins-radio { display: flex; flex-direction: row; gap: 10px; align-items: center; min-height: 44px; margin: 0; }
+.ins-radio input[type=radio], .ins-radio input[type=checkbox], .ins-diff input[type=checkbox] { width: 22px; height: 22px; min-height: 0; flex: none; margin: 0; padding: 0; accent-color: var(--tdc-accent); }
+.ins-diff tr[data-same="0"] td { background: var(--tdc-warn-soft); }
+.ins-summary { margin-bottom: 16px; }
+.ins-reasons dt { font-weight: 700; margin-top: 8px; }
+.ins-reasons dd { margin: 2px 0 0 0; }
+.ins-table-wrap { overflow-x: auto; }
+.tdc-table { width: 100%; }
+
+/* Patient sheet: one printed page */
+.ins-sheet { background: var(--tdc-surface); border: 1px solid var(--tdc-line); border-radius: 10px; padding: 24px; max-width: 760px; }
+.ins-sheet-head { display: flex; gap: 16px; align-items: center; border-bottom: 1px solid var(--tdc-line); padding-bottom: 12px; margin-bottom: 12px; }
+.ins-sheet-logo { height: 48px; width: auto; }
+.ins-sheet-practice { font-size: 20px; }
+.ins-sheet h2 { margin: 8px 0; }
+.ins-sheet h3 { margin: 16px 0 6px; }
+.ins-notice { border: 2px solid var(--tdc-ink); border-radius: 8px; padding: 10px 12px; margin-top: 20px; }
+
+@media print {
+  .ins-noprint, .tdc-actions { display: none !important; }
+  body.ins-print-page { background: #fff; }
+  .ins-sheet { border: 0; padding: 0; max-width: none; color: #000; }
+  .ins-sheet .tdc-table td, .ins-sheet .tdc-table th { color: #000; }
+  .ins-notice { border-color: #000; break-inside: avoid; }
+  @page { margin: 12mm; }
+}

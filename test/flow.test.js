@@ -1,0 +1,268 @@
+'use strict';
+// The whole module with a fake gateway and a fake Claude. Invented data only.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { startApp, fakeGateway, fakeClaude } = require('./helpers');
+
+const PHOTO = Buffer.from('not really a jpeg, invented test bytes').toString('base64');
+const CARD_ANSWER = {
+  carrier: 'Example Dental PPO', payer_id: '99001', group_number: 'FAKE-100', group_name: 'Coastal Schools', member_id: 'NEW555',
+  subscriber_name: 'DANA APPLEWOOD', plan_type: 'PPO', phone: '800-555-0100', claims_address: 'PO Box 1', unclear: ['member id'], is_dental: true,
+};
+const BOOKLET_ANSWER = {
+  carrier: 'Example Dental PPO', benefit_year: 'calendar', annual_max: 2000, deductible_individual: 50, deductible_family: null,
+  coverage: [{ category: 'preventive', percent: 100 }, { category: 'restorative', percent: 80 }, { category: 'crowns', percent: 60 }, { category: 'endo', percent: 80 }],
+  frequencies: [{ item: 'bitewings', count: 1, per: '12_months', text: 'Bitewings once in any 12 months' }, { item: 'pano', count: 1, per: 'n_years', n: 5, text: 'Panoramic once every 5 years' }],
+  waiting_periods: [{ category: 'crowns', months: 12 }], missing_tooth_clause: true, downgrades: 'Posterior composites paid as amalgam',
+  plain_summary: ['Your plan pays up to $2,000 a year.', 'Cleanings are covered in full.'],
+};
+const EOB_ANSWER = {
+  carrier: 'Example Dental PPO', claim_number: 'C-1', lines: [{ date: '2026-11-01', code: 'D2740', tooth: '30', billed: 1200, allowed: 1000, paid: 500, patient_owes: 500, reason_codes: ['45'] }],
+  total_paid: 500, total_patient_owes: 500, reasons: [{ code: '45', plain: 'The fee is above what the plan allows; the office writes off the difference.' }], plain_summary: ['Insurance paid half the crown.'],
+};
+
+const draftIdFrom = (url) => url.split('/').pop();
+
+test('health, signature, manifest', async (t) => {
+  const a = await startApp(t);
+  const h = await fetch(`http://127.0.0.1:${a.port}/health`).then((r) => r.json());
+  assert.deepEqual({ ok: h.ok, contract: h.contract }, { ok: true, contract: 1 });
+  const unsigned = await fetch(`http://127.0.0.1:${a.port}/`);
+  assert.equal(unsigned.status, 401);
+  const m = JSON.parse((await a.request('GET', '/manifest.json', { user: 'dashboard', roles: 'system' })).text);
+  assert.equal(m.id, 'insurance');
+  assert.equal(m.opendental, 'write');
+  assert.equal(m.contract, 1);
+  assert.ok(m.tiles.some((x) => x.id === 'verify'));
+  assert.ok(!m.roles.includes('assistant'));
+});
+
+test('roles: assistants are kept out; doctors view and print but cannot read cards', async (t) => {
+  const a = await startApp(t);
+  assert.equal((await a.request('GET', '/patient/101', { roles: 'assistant' })).status, 403);
+  assert.equal((await a.request('GET', '/patient/101', { roles: 'doctor' })).status, 200);
+  assert.equal((await a.request('GET', '/patient/101/print', { roles: 'hygienist' })).status, 200);
+  assert.equal((await a.request('GET', '/patient/101/read?kind=card', { roles: 'doctor' })).status, 403);
+  assert.equal((await a.request('POST', '/patient/101/read', { roles: 'doctor', body: { kind: 'card', mediaType: 'image/jpeg', base64: PHOTO } })).status, 403);
+  assert.equal((await a.request('GET', '/settings', { roles: 'front' })).status, 403);
+  assert.equal((await a.request('GET', '/settings', { roles: 'admin' })).status, 200);
+});
+
+test('breakdown (full reports): maximum, deductible, coverage, limits, estimate for planned work', async (t) => {
+  const a = await startApp(t);
+  const r = await a.request('GET', '/patient/101', { roles: 'doctor' });
+  assert.equal(r.status, 200);
+  assert.match(r.text, /Example Dental PPO/);
+  assert.match(r.text, /\$1,100\.00/); // 1500 max − 400 used
+  assert.match(r.text, /\$50\.00 of \$50\.00/); // deductible met
+  assert.match(r.text, /Crowns<\/th><td class="ins-mono">50%/);
+  assert.match(r.text, /used by 2 patients/);
+  // Crown: 50% of 1200 = 600 insurance, 600 patient. Prophy: 100% preventive.
+  assert.match(r.text, /D2740[\s\S]*?\$600\.00[\s\S]*?\$600\.00/);
+});
+
+test('breakdown (only the old reports): partial, says so, no crash', async (t) => {
+  const a = await startApp(t, { gateway: fakeGateway({ level: 'basic' }) });
+  const r = await a.request('GET', '/patient/101', { roles: 'front' });
+  assert.equal(r.status, 200);
+  assert.match(r.text, /Partial breakdown/);
+  assert.match(r.text, /\$1,100\.00/);
+  assert.match(r.text, /not known/); // no coverage % yet
+});
+
+test('patient sheet: one page, ends with the exact notice, nothing stored', async (t) => {
+  const a = await startApp(t);
+  const r = await a.request('GET', '/patient/101/print', { roles: 'doctor' });
+  assert.equal(r.status, 200);
+  assert.ok(r.text.includes('This sheet is for reference only. It is an estimate based on the information we have, not a guarantee of payment. Please contact your insurance company to confirm your benefits.'));
+  assert.match(r.text, /\/shared\/logo-horizontal\.png/);
+  assert.deepEqual(fs.readdirSync(a.dir).filter((f) => !f.endsWith('.json')), []);
+});
+
+test('card: read → check → Confirm updates the existing coverage, writes a commlog, reads back; photo never stored', async (t) => {
+  const claude = fakeClaude({ record_card: CARD_ANSWER });
+  const a = await startApp(t, { claude });
+  const r = await a.request('POST', '/patient/101/read', { body: { kind: 'card', mediaType: 'image/jpeg', base64: PHOTO } });
+  assert.equal(r.status, 200, r.text);
+  const { url, html } = JSON.parse(r.text);
+  assert.match(html, /NEW555/);
+  assert.match(html, /Different/); // member ID differs from FAKE101
+  // Claude got the photo, and NO Open Dental tools: just the record tool.
+  assert.equal(claude.calls.length, 1);
+  assert.deepEqual(claude.calls[0].tools.map((x) => x.name), ['record_card']);
+  assert.equal(claude.calls[0].messages[0].content[0].type, 'image');
+  // The photo is nowhere on disk and not in the logs.
+  const disk = fs.readdirSync(a.dir).map((f) => fs.readFileSync(path.join(a.dir, f), 'utf8')).join('\n');
+  assert.ok(!disk.includes(PHOTO));
+  assert.ok(!a.logs.join('\n').includes(PHOTO));
+
+  const id = draftIdFrom(url);
+  const draft = a.store.getDraft(id);
+  assert.equal(draft.coverage.action, 'update');
+  assert.equal(draft.plan.choice, 'existing');
+  // Real Open Dental and patient 101: refused (writes go to 8133 only).
+  a.app.state.openDental = 'real';
+  let c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: draft.version, action: 'confirm', plan: '1', action2: '' }) });
+  assert.equal(c.status, 303);
+  assert.equal(a.gateway.o.writes.length, 0);
+  assert.match((await a.request('GET', `/draft/${id}`)).text, /test patient/);
+  // Demo: allowed.
+  a.app.state.openDental = 'demo';
+  const v = a.store.getDraft(id).version;
+  c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: v, action: 'confirm', plan: '1', ordinal: '1', relationship: '0', subscriber: '', memberId: 'NEW555', carrier: 'Example Dental PPO', groupNumber: 'FAKE-100' }) });
+  assert.equal(c.status, 303);
+  assert.match(c.location, /\/done\//);
+  assert.deepEqual(a.gateway.o.writes.map((w) => w.tool), ['od_ins_update_coverage', 'od_add_commlog']);
+  assert.equal(a.gateway.o.writes[0].args.expect.subscriber_id, 'FAKE101');
+  assert.equal(a.gateway.o.subs.find((s) => s.InsSubNum === 11).SubscriberID, 'NEW555');
+  const done = await a.request('GET', c.location.replace('/m/insurance', ''));
+  assert.match(done.text, /Saved and checked/);
+  assert.equal(a.store.getDraft(id), null);
+  // History: who and what, no member ID, no names.
+  const hist = fs.readFileSync(path.join(a.dir, 'history.json'), 'utf8');
+  assert.ok(!hist.includes('NEW555') && !hist.includes('Applewood'));
+  assert.match(hist, /"result": "written"/);
+});
+
+test('card for a patient with no insurance: new plan + add coverage; a retry never writes twice', async (t) => {
+  const claude = fakeClaude({ record_card: { ...CARD_ANSWER, carrier: 'Brand New Dental', group_number: 'NEW-1', payer_id: '11111' } });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g });
+  const r = await a.request('POST', '/patient/103/read', { body: { kind: 'card', mediaType: 'image/png', base64: PHOTO } });
+  const id = draftIdFrom(JSON.parse(r.text).url);
+  let d = a.store.getDraft(id);
+  assert.equal(d.plan.choice, 'new');
+  assert.equal(d.coverage.action, 'add');
+  g.o.failNextWrite = 'od_add_commlog'; // fails after the plan and coverage were written
+  let c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: d.version, action: 'confirm', plan: 'new', ordinal: '1', relationship: '0' }) });
+  assert.match(c.location, /\/draft\//);
+  assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_create_plan', 'od_ins_add_coverage']);
+  d = a.store.getDraft(id);
+  assert.ok(d.steps.planNum && d.steps.coverage);
+  c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: d.version, action: 'confirm' }) });
+  assert.match(c.location, /\/done\//);
+  assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_create_plan', 'od_ins_add_coverage', 'od_add_commlog']);
+  assert.equal(g.o.patplans.filter((pp) => pp.PatNum === 103).length, 1);
+});
+
+test('booklet: differences flagged, shared plan needs a tick, Confirm updates only ticked lines and reads back', async (t) => {
+  const claude = fakeClaude({ record_benefits: BOOKLET_ANSWER });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g });
+  const r = await a.request('POST', '/patient/101/read', { body: { kind: 'booklet', text: 'Invented plan summary text.' } });
+  assert.equal(r.status, 200, r.text);
+  const { url, html } = JSON.parse(r.text);
+  assert.match(html, /used by 2 patients/);
+  assert.match(html, /Annual maximum/);
+  assert.match(html, /\$1,500/); // before
+  assert.match(html, /\$2,000/); // after
+  const id = draftIdFrom(url);
+  const d = a.store.getDraft(id);
+  const keys = d.differences.filter((x) => x.change).map((x) => x.key).sort();
+  assert.deepEqual(keys, ['annualMax', 'cov:crowns', 'cov:endo', 'freq:D0274', 'freq:D0330']);
+  assert.ok(d.differences.find((x) => x.key === 'deductible').same);
+  // Without the "all 2 patients" tick: refused, nothing written.
+  let c = await a.request('POST', `/draft/${id}`, { body: `version=${d.version}&action=confirm&sel=annualMax&sel=cov%3Acrowns` });
+  assert.equal(g.o.writes.length, 0);
+  assert.match((await a.request('GET', `/draft/${id}`)).text, /used by 2 patients/);
+  const v = a.store.getDraft(id).version;
+  c = await a.request('POST', `/draft/${id}`, { body: `version=${v}&action=confirm&sel=annualMax&sel=cov%3Acrowns&sharedOk=1` });
+  assert.match(c.location, /\/done\//);
+  assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_set_benefits', 'od_ins_set_benefits', 'od_add_commlog']);
+  assert.equal(g.o.writes[0].args.changes[0].expect.MonetaryAmt, 1500);
+  assert.equal(g.o.benefits.find((b) => b.PlanNum === 1 && b.BenefitType === 1 && b.CovCatNum === 7).Percent, 60);
+  assert.match(g.o.commlogs[0].Note, /^Benefits verified 11\/16\/2026 by Jo Front/);
+  assert.match(g.o.commlogs[0].Note, /Waiting period: Crowns: 12 months/);
+  const done = await a.request('GET', c.location.replace('/m/insurance', ''));
+  assert.match(done.text, /Saved and checked/);
+});
+
+test('booklet: Open Dental changed in between → refused, nothing more written', async (t) => {
+  const claude = fakeClaude({ record_benefits: BOOKLET_ANSWER });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g });
+  const { url } = JSON.parse((await a.request('POST', '/patient/8133/read', { body: { kind: 'booklet', text: 'Invented.' } })).text);
+  const id = draftIdFrom(url);
+  g.o.benefits.find((b) => b.PlanNum === 2 && b.MonetaryAmt === 1000).MonetaryAmt = 1250; // someone edited it in Open Dental
+  const d = a.store.getDraft(id);
+  const c = await a.request('POST', `/draft/${id}`, { body: `version=${d.version}&action=confirm&sel=annualMax` });
+  assert.match(c.location, /\/draft\//);
+  assert.equal(g.o.commlogs.length, 0);
+  assert.match((await a.request('GET', `/draft/${id}`)).text, /changed since this was read/);
+});
+
+test('EOB: plain-language summary, Confirm adds one commlog', async (t) => {
+  const claude = fakeClaude({ record_eob: EOB_ANSWER });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g });
+  const fileB64 = Buffer.from('%PDF-1.4 invented').toString('base64');
+  const r = await a.request('POST', '/patient/101/read', { body: { kind: 'eob', mediaType: 'application/pdf', base64: fileB64 } });
+  const { url, html } = JSON.parse(r.text);
+  assert.match(html, /writes off the difference/);
+  assert.equal(claude.calls[0].messages[0].content[0].type, 'document');
+  const id = draftIdFrom(url);
+  const c = await a.request('POST', `/draft/${id}`, { body: `version=${a.store.getDraft(id).version}&action=confirm` });
+  assert.match(c.location, /\/done\//);
+  assert.equal(g.o.commlogs.length, 1);
+  assert.match(g.o.commlogs[0].Note, /Insurance paid \$500\.00; patient owes \$500\.00/);
+});
+
+test('no Connector write tools yet: Confirm explains and writes nothing', async (t) => {
+  const claude = fakeClaude({ record_eob: EOB_ANSWER });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g, writeTools: false });
+  const { url, html } = JSON.parse((await a.request('POST', '/patient/101/read', { body: { kind: 'eob', text: 'Invented EOB' } })).text);
+  assert.match(html, /Saving waits for the Connector/);
+  const id = draftIdFrom(url);
+  const c = await a.request('POST', `/draft/${id}`, { body: `version=${a.store.getDraft(id).version}&action=confirm` });
+  assert.match(c.location, /\/draft\//);
+  assert.equal(g.o.commlogs.length, 0);
+  assert.match((await a.request('GET', `/draft/${id}`)).text, /waits for the Connector/);
+});
+
+test('Mark benefits verified: commlog, and the tile stops listing the patient', async (t) => {
+  const g = fakeGateway();
+  const a = await startApp(t, { gateway: g });
+  let tile = JSON.parse((await a.request('GET', '/tiles/verify')).text);
+  assert.equal(tile.title, 'Insurance to verify');
+  assert.equal(tile.status, 'warn');
+  assert.equal(tile.value, '2 to check'); // Tue Nov 17: 101 and 103
+  const c = await a.request('POST', '/patient/101/verify', { body: a.form({ note: 'Spoke to the plan' }) });
+  assert.match(c.location, /\/done\//);
+  assert.match(g.o.commlogs[0].Note, /^Benefits verified 11\/16\/2026 by Jo Front \(TDC Insurance\): Spoke to the plan/);
+  tile = JSON.parse((await a.request('GET', '/tiles/verify')).text);
+  assert.equal(tile.value, '1 to check');
+  assert.ok(tile.items.every((i) => !/phone|\d{3}-\d{4}/.test(i.text)));
+});
+
+test('a stale form (someone else saved) is refused', async (t) => {
+  const claude = fakeClaude({ record_eob: EOB_ANSWER });
+  const a = await startApp(t, { claude });
+  const { url } = JSON.parse((await a.request('POST', '/patient/101/read', { body: { kind: 'eob', text: 'x' } })).text);
+  const id = draftIdFrom(url);
+  const c = await a.request('POST', `/draft/${id}`, { body: 'version=999&action=confirm' });
+  assert.match(c.location, /\/draft\//);
+  assert.equal(a.gateway.o.commlogs.length, 0);
+});
+
+test('TDC_DEMO_ONLY and a real gateway: patient pages pause; logs hold no names or bodies', async (t) => {
+  const a = await startApp(t, { gateway: fakeGateway({ opendental: 'real' }), demoOnly: true });
+  const r = await a.request('GET', '/patient/101');
+  assert.equal(r.status, 503);
+  assert.match(r.text, /real Open Dental/);
+  const all = a.logs.join('\n');
+  assert.ok(!all.includes('Applewood'));
+  assert.ok(!all.includes('q='));
+});
+
+test('uploads are checked before anything goes to Claude', async (t) => {
+  const claude = fakeClaude({ record_card: CARD_ANSWER });
+  const a = await startApp(t, { claude });
+  const bad = await a.request('POST', '/patient/101/read', { body: { kind: 'card', mediaType: 'application/zip', base64: PHOTO } });
+  assert.equal(bad.status, 422);
+  const empty = await a.request('POST', '/patient/101/read', { body: { kind: 'card' } });
+  assert.equal(empty.status, 422);
+  assert.equal(claude.calls.length, 0);
+});

@@ -1,0 +1,62 @@
+name: Release
+# Publishes Insurance for the office (CONTRACT §10).
+#   Every merge to main: tests, then the image ghcr.io/mullet156/tdc-insurance
+#     (:latest and :sha-<commit>).
+#   When package.json has a version with no release yet (or a v* tag is pushed): also a
+#     GitHub release v<version> with tdc-insurance-<version>.tar.gz and SHA256SUMS,
+#     and the image :<version>. The runner installs regular releases by itself at night,
+#     or when asked in the Dashboard.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+  packages: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - run: node scripts/build-release.js
+      - name: Work out the version
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$VERSION" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version (v$VERSION)"; exit 1
+          fi
+          NEW=true
+          if gh release view "v$VERSION" >/dev/null 2>&1; then NEW=false; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "new=$NEW" >> "$GITHUB_OUTPUT"
+      - name: Publish release (new versions only)
+        if: steps.v.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/tdc-insurance-$VERSION.tar.gz dist/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes --latest
+      - name: Publish the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+          NEW: ${{ steps.v.outputs.new }}
+        run: |
+          IMAGE=ghcr.io/mullet156/tdc-insurance
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          TAGS="-t $IMAGE:latest -t $IMAGE:sha-${GITHUB_SHA:0:7}"
+          if [ "$NEW" = "true" ]; then TAGS="$TAGS -t $IMAGE:$VERSION"; fi
+          docker build $TAGS .
+          docker push --all-tags "$IMAGE"
