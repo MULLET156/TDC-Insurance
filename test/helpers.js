@@ -59,6 +59,7 @@ function fakeGateway({ opendental = 'demo', level = 'full' } = {}) {
     planned: { 101: [{ ProcNum: 501, ProcCode: 'D2740', Descript: 'crown - porcelain/ceramic', ToothNum: '30', Surf: '', Fee: 1200, AptNum: 0 }, { ProcNum: 502, ProcCode: 'D1110', Descript: 'prophylaxis - adult', ToothNum: '', Surf: '', Fee: 100, AptNum: 0 }] },
     schedule: { '2026-11-17': [{ PatNum: 101, LName: 'Applewood', FName: 'Dana', Time: '08:00' }, { PatNum: 103, LName: 'Birchfield', FName: 'Lee', Time: '09:00' }] },
     commlogs: [],
+    insverify: [], // Open Dental's Insurance Verification dates set by od_ins_mark_verified
     failNextWrite: null, // a tool name: that tool fails once (to test retries)
     writes: [], // every insurance write: { tool, args }
   };
@@ -192,6 +193,13 @@ function fakeGateway({ opendental = 'demo', level = 'full' } = {}) {
           }
         }
         return { benefits: o.benefits.filter((b) => b.PlanNum === a.plan_num) };
+      }),
+      tool('od_ins_mark_verified', (a) => {
+        pat(a.pat_num);
+        if (!o.patplans.some((pp) => pp.PatPlanNum === a.pat_plan_num && pp.PatNum === a.pat_num)) throw new Error('That coverage is not on this patient.');
+        if (!['enrollment', 'benefits'].includes(a.kind)) throw new Error('kind must be enrollment or benefits');
+        o.insverify.push({ PatPlanNum: a.pat_plan_num, kind: a.kind, date: TODAY });
+        return { ok: true };
       }),
       tool('od_add_commlog', (a) => {
         pat(a.pat_num);
