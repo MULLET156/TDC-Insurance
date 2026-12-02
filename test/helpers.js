@@ -254,7 +254,11 @@ function fakeClaude(answers = {}) {
   async function fetchImpl(url, init) {
     const body = JSON.parse(init.body);
     calls.push(body);
+    // Like Claude 5.5: a forced tool choice is refused (TDC-Office-Plan #252), and so are sampling settings with thinking.
+    if (body.tool_choice && ['any', 'tool'].includes(body.tool_choice.type)) return jsonResponse(400, { type: 'error', error: { type: 'invalid_request_error', message: 'tool_choice "tool" is not supported with this model' } });
     const tool = body.tools[0].name;
+    // textFirst: answer the first call in text only (no tool call), like a model that ignores the hint once.
+    if (answers.textFirst && calls.length === 1) return jsonResponse(200, { content: [{ type: 'thinking', thinking: '…', signature: 'x' }, { type: 'text', text: 'Here is what I see.' }] });
     const input = answers[tool];
     if (input === undefined) return jsonResponse(500, { error: { type: 'api_error', message: 'no answer set' } });
     return jsonResponse(200, { content: [{ type: 'tool_use', id: 't1', name: tool, input }] });
