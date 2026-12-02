@@ -24,6 +24,13 @@
     if (logo) logo.addEventListener('error', () => { logo.hidden = true; });
   }
 
+  // Search: show that it's working (the gateway can be slow on a busy day).
+  document.querySelectorAll('form[data-busy-text]').forEach((f) => f.addEventListener('submit', () => {
+    const b = f.querySelector('button[type=submit]');
+    if (b) { b.textContent = f.dataset.busyText; b.disabled = true; }
+    f.setAttribute('aria-busy', 'true');
+  }));
+
   // ------------------------------------------------------------ read a card / document
   const wrap = $('.ins-read');
   if (!wrap) return;
@@ -60,6 +67,8 @@
 
   form.querySelector('input[type=file]').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
+    const nameEl = $('.ins-file-name', form);
+    if (nameEl) nameEl.textContent = f ? f.name : 'No file chosen';
     if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
     if (f && f.type.startsWith('image/')) {
       objectUrl = URL.createObjectURL(f);

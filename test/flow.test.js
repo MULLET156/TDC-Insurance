@@ -404,3 +404,76 @@ test('recheck file (CONTRACT §8): clears what was remembered, checks demo/real 
   assert.match(a.app.state.paused, /real Open Dental/);
   assert.equal(await w.tick(), false); // nothing to do without the file
 });
+
+test('commlog saved but not confirmed (opendental-claude#71): Confirm again finds it, no duplicate', async (t) => {
+  const claude = fakeClaude({ record_eob: EOB_ANSWER });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g });
+  const { url } = JSON.parse((await a.request('POST', '/patient/101/read', { body: { kind: 'eob', text: 'Invented' } })).text);
+  const id = draftIdFrom(url);
+  g.o.savedButNotApplied = 'od_add_commlog';
+  let c = await a.request('POST', `/draft/${id}`, { body: `version=${a.store.getDraft(id).version}&action=confirm` });
+  assert.match(c.location, /\/draft\//);
+  assert.equal(g.o.commlogs.length, 1);
+  assert.match((await a.request('GET', `/draft/${id}`)).text, /checks the chart first/);
+  c = await a.request('POST', `/draft/${id}`, { body: `version=${a.store.getDraft(id).version}&action=confirm` });
+  assert.match(c.location, /\/done\//);
+  assert.equal(g.o.commlogs.length, 1); // found, not written again
+});
+
+test('booklet "basic 80%, major 50%": each covered category compared; nothing dropped silently', async (t) => {
+  const claude = fakeClaude({ record_benefits: { ...BOOKLET_ANSWER, coverage: [{ category: 'preventive', percent: 100 }, { category: 'basic', percent: 80 }, { category: 'major', percent: 50 }] } });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g });
+  const { url, html } = JSON.parse((await a.request('POST', '/patient/101/read', { body: { kind: 'booklet', text: 'Invented.' } })).text);
+  const d = a.store.getDraft(draftIdFrom(url));
+  const cov = Object.fromEntries(d.differences.filter((x) => x.key.startsWith('cov:')).map((x) => [x.key, x]));
+  // Office categories here: Restorative 80 (same), Endo (no row yet: added), Crowns 50 (same), Perio and Oral Surgery exist as categories.
+  assert.equal(cov['cov:restorative'].same, true);
+  assert.equal(cov['cov:crowns'].same, true);
+  assert.deepEqual(cov['cov:endo'].change.set.percent, 80);
+  assert.deepEqual(cov['cov:surgery'].change.set.cov_cat_num, 8);
+  // No Prosth or Implants category in this office: listed as not compared, not dropped.
+  assert.equal(cov['cov:prosth'].od, 'not compared');
+  assert.equal(cov['cov:implants'].od, 'not compared');
+  assert.match(html, /Coverage: Crowns \(major services\)/);
+});
+
+test('Mark benefits verified on a patient Confirm can\'t write to: says so, saves no draft (TDC-Insurance#6)', async (t) => {
+  const a = await startApp(t);
+  a.app.state.openDental = 'real'; // real data: 8133 only
+  const r = await a.request('POST', '/patient/101/verify', { body: a.form({ note: '' }) });
+  assert.equal(r.status, 200);
+  assert.match(r.text, /test patient/);
+  assert.equal(a.store.listDrafts().length, 0);
+  assert.equal(a.gateway.o.commlogs.length, 0);
+});
+
+test('a verify draft left over from before has its own page and can be discarded', async (t) => {
+  const a = await startApp(t);
+  a.store.saveDraft({ id: 'stuckverify1', kind: 'verify', patNum: 101, version: 1, createdAt: new Date().toISOString(), by: { user: 'jfront', name: 'Jo Front' }, steps: {}, note: 'left over' });
+  const page = await a.request('GET', '/draft/stuckverify1');
+  assert.equal(page.status, 200);
+  assert.match(page.text, /Mark benefits verified/);
+  const c = await a.request('POST', '/draft/stuckverify1', { body: 'version=1&action=discard' });
+  assert.equal(c.status, 303);
+  assert.equal(a.store.getDraft('stuckverify1'), null);
+});
+
+test('tile names are "D. Applewood"; History uses aria-current, not aria-pressed', async (t) => {
+  const a = await startApp(t);
+  const tile = JSON.parse((await a.request('GET', '/tiles/verify')).text);
+  assert.ok(tile.items.some((i) => i.text.includes('D. Applewood')), JSON.stringify(tile.items));
+  const h = await a.request('GET', '/history', { roles: 'admin' });
+  assert.match(h.text, /aria-current="page">Mine/);
+  assert.doesNotMatch(h.text, /aria-pressed/);
+});
+
+test('Settings → Test Claude reads an invented card and says which model', async (t) => {
+  const claude = fakeClaude({ record_card: { carrier: 'Example Dental PPO', member_id: 'TEST123', unclear: [], is_dental: true } });
+  const a = await startApp(t, { claude });
+  const r = await a.request('POST', '/settings', { roles: 'admin', body: 'action=test-claude' });
+  assert.match(r.text, /Claude read the test card/);
+  assert.match(r.text, /TEST123/);
+  assert.doesNotMatch(JSON.stringify(claude.calls[0].messages), /Applewood/);
+});

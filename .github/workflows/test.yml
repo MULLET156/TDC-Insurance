@@ -30,6 +30,19 @@ jobs:
             echo "::error::No inline scripts or on…= attributes."; exit 1
           fi
           echo "ok"
+  claude-live:
+    # The real Anthropic API with an invented booklet and card. Skipped when the
+    # ANTHROPIC_API_KEY secret isn't set (TDC-Office-Plan #252; Ryan's checklist).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Reading through the real Claude API
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: node --test test/claude-live.test.js
   demo:
     # Insurance against the shared demo Open Dental and the real gateway (CONTRACT §1),
     # checked with the Dashboard's contract checker. Invented patients only;
