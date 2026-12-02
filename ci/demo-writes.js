@@ -51,7 +51,9 @@ const claudeFetch = async (url, init) => {
   }
   let bad = 0;
   const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` ${extra}`}`); if (!ok) bad++; };
-  const draftId = (r) => JSON.parse(r.text).url.split('/').pop();
+  const draftId = (r) => {
+    try { return JSON.parse(r.text).url.split('/').pop(); } catch { throw new Error(`Reading failed: HTTP ${r.status} ${r.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)}`); }
+  };
   async function confirm(id, form) {
     const before = calls;
     const d = JSON.parse(fs.readFileSync(path.join(dir, 'drafts.json'), 'utf8'))[id];
@@ -85,7 +87,7 @@ const claudeFetch = async (url, init) => {
   // 1. Card for a covered patient: same plan, new member ID → update coverage.
   answer = { record_card: { carrier: primary.CarrierName, group_number: primary.GroupNum, member_id: `CI${Date.now() % 1e6}`, unclear: [], is_dental: true } };
   let r = await req('POST', `/patient/${withPlan.p.PatNum}/read`, { kind: 'card', mediaType: 'image/png', base64: Buffer.from('invented').toString('base64') });
-  check('card read (covered patient)', r.status === 200, r.text.slice(0, 200));
+  check('card read (covered patient)', r.status === 200, `HTTP ${r.status} ${r.text.slice(0, 200)}`);
   let res = await confirm(draftId(r), `plan=${primary.PlanNum}&action=update%3A${primary.PatPlanNum}&ordinal=${primary.Ordinal}&relationship=${primary.Relationship}${Number(primary.Subscriber) !== withPlan.p.PatNum ? `&subscriber=${primary.Subscriber}` : ''}&memberId=${answer.record_card.member_id}&carrier=${encodeURIComponent(primary.CarrierName)}&groupNumber=${encodeURIComponent(primary.GroupNum)}`);
   check('card Confirm → update coverage, commlog, verified, read back', res.ok, res.msg);
 

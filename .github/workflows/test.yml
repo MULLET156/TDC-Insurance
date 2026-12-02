@@ -64,7 +64,10 @@ jobs:
       - name: Pages answer with demo data
         run: node ci/demo-pages.js http://127.0.0.1:3108 .env
       - name: Every Confirm through the real core insurance tools (demo writes, read back)
-        run: node ci/demo-writes.js http://127.0.0.1:8787 "$(grep -o '^GATEWAY_KEY=.*' .env | cut -d= -f2)"
+        # The steps above used the same key; start with a fresh minute (gateway: 120 requests a minute per key).
+        run: |
+          sleep 61
+          node ci/demo-writes.js http://127.0.0.1:8787 "$(grep -o '^GATEWAY_KEY=.*' .env | cut -d= -f2)"
       - name: Logs (no keys or patient names)
         if: always()
         run: tail -n 20 insurance.log | cut -c1-200
