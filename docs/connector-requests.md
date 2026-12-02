@@ -60,6 +60,7 @@ Common safety, every tool:
 | `od_ins_add_coverage` | `pat_num`, `plan_num`, `subscriber_pat_num`, `subscriber_id`, `relationship`, `ordinal`, `date_effective?` | Finds or creates the sub (same plan, subscriber and ID), then adds the patplan. Refuses if the patient already has this sub | `{ InsSubNum, PatPlanNum }` read back |
 | `od_ins_update_coverage` | `pat_num`, `pat_plan_num`, `changes` (subscriber_id, relationship, ordinal, date_effective, date_term), `expect` | Updates that patient's patplan/sub | read back |
 | `od_ins_set_benefits` | `plan_num`, `changes: [{ benefit_num?, set: {…}, expect? }]`, plan-level only (`PatPlanNum` 0) | Adds or updates benefit rows. Never deletes; "remove" is not offered | `{ benefits: [...] }` read back for that plan |
+| `od_ins_mark_verified` (agreed in #56) | `pat_num`, `pat_plan_num`, `kind` (`enrollment` \| `benefits`) | Sets Open Dental's own Insurance Verification date for that coverage (`insverify`), so staff see it in Open Dental's Insurance Verification list | read back |
 | `od_add_commlog` | `pat_num`, `note` (≤ 2000 chars), `comm_type?` (default the "Insurance" commlog type, else "Misc"), `mode?` | Adds one commlog, dated now, `UserNum` 0 | `{ CommlogNum }` read back |
 
 ---
@@ -67,5 +68,5 @@ Common safety, every tool:
 | # | Request | Filed as | State |
 |---|---|---|---|
 | 1 | Insurance preset and demo test key | [opendental-claude#54](https://github.com/MULLET156/opendental-claude/issues/54) | picked up (2nd) |
-| 2 | Reports `insurance_coverage`, `insurance_benefits`, `insurance_verified` | [opendental-claude#55](https://github.com/MULLET156/opendental-claude/issues/55) | picked up (1st) |
+| 2 | Reports `insurance_coverage`, `insurance_benefits`, `insurance_verified` | [opendental-claude#55](https://github.com/MULLET156/opendental-claude/issues/55) | **done** in 0.30.0; Insurance uses them (0.2.0) |
 | 3 | Write tools `insurance-tools.js` | [opendental-claude#56](https://github.com/MULLET156/opendental-claude/issues/56) | picked up (3rd); writes tested on 8133 before release |

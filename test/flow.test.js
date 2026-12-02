@@ -114,7 +114,8 @@ test('card: read → check → Confirm updates the existing coverage, writes a c
   c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: v, action: 'confirm', plan: '1', ordinal: '1', relationship: '0', subscriber: '', memberId: 'NEW555', carrier: 'Example Dental PPO', groupNumber: 'FAKE-100' }) });
   assert.equal(c.status, 303);
   assert.match(c.location, /\/done\//);
-  assert.deepEqual(a.gateway.o.writes.map((w) => w.tool), ['od_ins_update_coverage', 'od_add_commlog']);
+  assert.deepEqual(a.gateway.o.writes.map((w) => w.tool), ['od_ins_update_coverage', 'od_add_commlog', 'od_ins_mark_verified']);
+  assert.deepEqual(a.gateway.o.insverify.map((v) => [v.PatPlanNum, v.kind]), [[21, 'enrollment']]);
   assert.equal(a.gateway.o.writes[0].args.expect.subscriber_id, 'FAKE101');
   assert.equal(a.gateway.o.subs.find((s) => s.InsSubNum === 11).SubscriberID, 'NEW555');
   const done = await a.request('GET', c.location.replace('/m/insurance', ''));
@@ -143,7 +144,7 @@ test('card for a patient with no insurance: new plan + add coverage; a retry nev
   assert.ok(d.steps.planNum && d.steps.coverage);
   c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: d.version, action: 'confirm' }) });
   assert.match(c.location, /\/done\//);
-  assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_create_plan', 'od_ins_add_coverage', 'od_add_commlog']);
+  assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_create_plan', 'od_ins_add_coverage', 'od_add_commlog', 'od_ins_mark_verified']);
   assert.equal(g.o.patplans.filter((pp) => pp.PatNum === 103).length, 1);
 });
 
@@ -170,7 +171,8 @@ test('booklet: differences flagged, shared plan needs a tick, Confirm updates on
   const v = a.store.getDraft(id).version;
   c = await a.request('POST', `/draft/${id}`, { body: `version=${v}&action=confirm&sel=annualMax&sel=cov%3Acrowns&sharedOk=1` });
   assert.match(c.location, /\/done\//);
-  assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_set_benefits', 'od_ins_set_benefits', 'od_add_commlog']);
+  assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_set_benefits', 'od_ins_set_benefits', 'od_add_commlog', 'od_ins_mark_verified']);
+  assert.deepEqual(g.o.insverify.map((v) => [v.PatPlanNum, v.kind]), [[21, 'benefits']]);
   assert.equal(g.o.writes[0].args.changes[0].expect.MonetaryAmt, 1500);
   assert.equal(g.o.benefits.find((b) => b.PlanNum === 1 && b.BenefitType === 1 && b.CovCatNum === 7).Percent, 60);
   assert.match(g.o.commlogs[0].Note, /^Benefits verified 11\/16\/2026 by Jo Front/);
@@ -265,4 +267,33 @@ test('uploads are checked before anything goes to Claude', async (t) => {
   const empty = await a.request('POST', '/patient/101/read', { body: { kind: 'card' } });
   assert.equal(empty.status, 422);
   assert.equal(claude.calls.length, 0);
+});
+
+test('Mark benefits verified also sets Open Dental\'s verification date; without that tool, the commlog alone', async (t) => {
+  const g = fakeGateway();
+  const a = await startApp(t, { gateway: g });
+  await a.request('POST', '/patient/101/verify', { body: a.form({ note: '' }) });
+  assert.deepEqual(g.o.insverify.map((v) => [v.PatPlanNum, v.kind]), [[21, 'benefits']]);
+
+  const g2 = fakeGateway();
+  const without = () => g2.buildInsuranceTools().filter((x) => x.name !== 'od_ins_mark_verified');
+  const a2 = await startApp(t, { gateway: { ...g2, buildInsuranceTools: without } });
+  const c = await a2.request('POST', '/patient/101/verify', { body: a2.form({ note: '' }) });
+  assert.match(c.location, /\/done\//);
+  assert.equal(g2.o.commlogs.length, 1);
+  assert.equal(g2.o.insverify.length, 0);
+});
+
+test('frequency rules are compared by what they mean, not how Open Dental stores them', () => {
+  const { freqMeaning, compareBooklet } = require('../lib/compare');
+  assert.equal(freqMeaning({ Quantity: 12, QuantityQualifier: 5, TimePeriod: 0 }), freqMeaning({ Quantity: 1, QuantityQualifier: 1, TimePeriod: 5 }));
+  assert.equal(freqMeaning({ Quantity: 5, QuantityQualifier: 4 }), freqMeaning({ Quantity: 60, QuantityQualifier: 5 }));
+  assert.notEqual(freqMeaning({ Quantity: 1, QuantityQualifier: 1, TimePeriod: 2 }), freqMeaning({ Quantity: 1, QuantityQualifier: 1, TimePeriod: 5 }));
+  const plan = { benefits: [{ BenefitNum: 1, PlanNum: 1, PatPlanNum: 0, BenefitType: 5, ProcCode: 'D0274', Quantity: 12, QuantityQualifier: 5, TimePeriod: 0 }] };
+  const doc = { annualMax: null, deductibleIndividual: null, deductibleFamily: null, coverage: [], waitingPeriods: [], missingToothClause: null, downgrades: '', benefitYear: 'calendar',
+    frequencies: [{ item: 'bitewings', code: 'D0274', count: 1, per: '12_months', n: null, text: 'once in 12 months' }] };
+  const d = compareBooklet(doc, plan, []);
+  assert.equal(d.length, 1);
+  assert.equal(d[0].same, true);
+  assert.equal(d[0].change, null);
 });
