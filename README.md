@@ -29,8 +29,8 @@ Copied from Voice Charting's design, and in places stricter:
 
 | | |
 |---|---|
-| ✅ Works now, on the demo and in the office | Breakdown (primary plan's maximum, used, left, x-ray limits), print sheet, reading cards, booklets and EOBs, the check and compare screens, history, tile |
-| ⏳ Waiting for the Connector | **Saving to Open Dental** ([opendental-claude#56](https://github.com/MULLET156/opendental-claude/issues/56)). Until then Confirm says so and writes nothing. The **full breakdown** (coverage %, deductible, second plan, how many patients share a plan; [#55](https://github.com/MULLET156/opendental-claude/issues/55)) and this module's own gateway key ([#54](https://github.com/MULLET156/opendental-claude/issues/54)). Details: [docs/connector-requests.md](docs/connector-requests.md) |
+| ✅ Works now, on the demo | Full breakdown (every plan, maximum, deductible met, coverage %, limits, how many patients share a plan), print sheet, reading cards, booklets and EOBs, the check and compare screens, history, tile. Insurance's own gateway key |
+| ⏳ Waiting for the Connector | **Saving to Open Dental** ([opendental-claude#56](https://github.com/MULLET156/opendental-claude/issues/56)). Until then Confirm says so and writes nothing; in the office, Insurance stays switched off until the writes are tested on PatNum 8133. Details: [docs/connector-requests.md](docs/connector-requests.md) |
 | 🔜 Phase 2 (Ryan picks a service) | **Check with insurer**: live benefits from an eligibility service, shown in the same breakdown |
 
 ## Install
@@ -47,7 +47,7 @@ You need **Node.js 20 or newer** ([nodejs.org](https://nodejs.org), the LTS butt
    cd opendental-claude
    npm run demo
    ```
-   Leave that window open. It prints a list of **test keys**. Until Insurance gets its own key, copy the one next to `dev`.
+   Leave that window open. It prints a list of **test keys**. Copy the one next to `insurance` (it starts `odg_test_insurance_key_`).
 2. **Get Insurance.** Open a second Command Prompt:
    ```
    git clone https://github.com/MULLET156/TDC-Insurance
