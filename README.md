@@ -10,6 +10,7 @@ The **Insurance** module of the Dental Office Suite (TDC Office). The front desk
 - **Print a sheet for the patient.** One page in plain words with the practice's name and logo. It always ends with: *"This sheet is for reference only. It is an estimate based on the information we have, not a guarantee of payment. Please contact your insurance company to confirm your benefits."*
 - **Mark benefits verified** after calling the insurer. This adds a commlog "Benefits verified 12/1 by …".
 - **History**: who confirmed what, and when. No documents or photos are kept.
+- **Benefits left** looks the same as in every other module (DESIGN.md §5): amber below $500 (change it with `INSURANCE_LOW`), green otherwise.
 - A home-screen tile, **Insurance to verify**: patients on the next clinic day whose benefits weren't checked in the last 30 days.
 
 **Who can do what:** front desk, admins and the owner read cards and documents and Confirm. Doctors and hygienists can view breakdowns and print the sheet. Assistants don't see the module.
@@ -30,7 +31,7 @@ Copied from Voice Charting's design, and in places stricter:
 | | |
 |---|---|
 | ✅ Works now, on the demo | Full breakdown (every plan, maximum, deductible met, coverage %, limits, how many patients share a plan), print sheet, reading cards, booklets and EOBs, the check and compare screens, history, tile. Insurance's own gateway key |
-| ⏳ Waiting for the Connector | **Saving to Open Dental** ([opendental-claude#56](https://github.com/MULLET156/opendental-claude/issues/56)). Until then Confirm says so and writes nothing; in the office, Insurance stays switched off until the writes are tested on PatNum 8133. Details: [docs/connector-requests.md](docs/connector-requests.md) |
+| ✅ Saving to Open Dental | With the Connector's insurance tools (core 0.31.0, tested live by the Connector on PatNum 8133). Every Confirm is tested in CI against the demo Open Dental, read back included. **In the office, Confirm writes only to PatNum 8133** until Ryan has tried it there and says otherwise |
 | 🔜 Phase 2 (Ryan picks a service) | **Check with insurer**: live benefits from an eligibility service, shown in the same breakdown |
 
 ## Install

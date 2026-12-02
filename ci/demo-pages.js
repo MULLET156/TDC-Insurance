@@ -31,7 +31,7 @@ function get(p, roles = 'front') {
   for (const n of pats.slice(0, 12)) {
     const r = await get(`/patient/${n}`);
     if (r.status !== 200) { check(`/patient/${n}`, false); continue; }
-    if (/Left this year/.test(r.body)) withPlan++;
+    if (/class="tdc-benefits"/.test(r.body)) withPlan++;
   }
   check('some demo patients show a plan with a maximum', withPlan > 0);
   if (pats[0]) {

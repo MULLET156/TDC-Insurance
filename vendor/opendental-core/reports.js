@@ -742,14 +742,17 @@ ORDER BY b.PlanNum, b.PatPlanNum, b.BenefitNum LIMIT ${cap(p.limit)}`,
   insurance_verified: {
     category: "insurance",
     description:
-      "When each patient's insurance benefits were last verified: the date of their newest commlog whose note starts with \"Benefits verified\" (the text the Insurance module writes). For some patients, or everyone on one day's schedule (issue #55).",
+      "When each patient's insurance was last verified: the newer of (a) their newest commlog whose note starts with \"Benefits verified\" (what the Insurance module writes) and (b) Open Dental's own Insurance Verification date on any of their plans (enrollment on the patplan, or benefits on the plan). For some patients, or everyone on one day's schedule (issues #55, #56).",
     params: { patients: { type: "ids" }, date: { type: "date" } },
     check: (p) => {
       if (!p.patients && !p.date) throw new Error("give patients or date");
     },
     columns: ["PatNum", "LastVerified"],
-    sql: (p) => `SELECT p.PatNum,
-  (SELECT DATE(MAX(c.CommDateTime)) FROM commlog c WHERE c.PatNum = p.PatNum AND c.Note LIKE 'Benefits verified%') AS LastVerified
+    sql: (p) => `SELECT p.PatNum, NULLIF(GREATEST(
+    IFNULL((SELECT DATE(MAX(c.CommDateTime)) FROM commlog c WHERE c.PatNum = p.PatNum AND c.Note LIKE 'Benefits verified%'), '0001-01-01'),
+    IFNULL((SELECT DATE(MAX(iv.DateLastVerified)) FROM patplan pp JOIN insverify iv ON iv.FKey = pp.PatPlanNum AND iv.VerifyType = 2 WHERE pp.PatNum = p.PatNum), '0001-01-01'),
+    IFNULL((SELECT DATE(MAX(iv.DateLastVerified)) FROM patplan pp JOIN inssub s ON s.InsSubNum = pp.InsSubNum JOIN insverify iv ON iv.FKey = s.PlanNum AND iv.VerifyType = 1 WHERE pp.PatNum = p.PatNum), '0001-01-01')
+  ), '0001-01-01') AS LastVerified
 FROM patient p
 WHERE ${[
       p.patients && `p.PatNum IN (${p.patients})`,
@@ -759,6 +762,33 @@ WHERE ${[
       .join(" AND ")}
 ORDER BY p.PatNum LIMIT 5000`,
     post: (rows) => rows.map((r) => ({ PatNum: Number(r.PatNum), LastVerified: dateOnly(r.LastVerified) })),
+  },
+
+  insurance_verify_dates: {
+    category: "insurance",
+    description: "Open Dental's own Insurance Verification dates for some patplans: the patient's enrollment (on the patplan) and the plan's benefits (on its plan). Null when never verified. For the Insurance tools' read-back (issue #56).",
+    params: { patplans: { type: "ids", required: true } },
+    columns: ["PatPlanNum", "PatNum", "PlanNum", "EnrollmentVerified", "BenefitsVerified"],
+    sql: (p) => `SELECT pp.PatPlanNum, pp.PatNum, s.PlanNum,
+  (SELECT DATE(MAX(iv.DateLastVerified)) FROM insverify iv WHERE iv.FKey = pp.PatPlanNum AND iv.VerifyType = 2) AS EnrollmentVerified,
+  (SELECT DATE(MAX(iv.DateLastVerified)) FROM insverify iv WHERE iv.FKey = s.PlanNum AND iv.VerifyType = 1) AS BenefitsVerified
+FROM patplan pp JOIN inssub s ON s.InsSubNum = pp.InsSubNum
+WHERE pp.PatPlanNum IN (${p.patplans})
+ORDER BY pp.PatPlanNum`,
+    post: (rows) =>
+      rows.map((r) => ({ PatPlanNum: Number(r.PatPlanNum), PatNum: Number(r.PatNum), PlanNum: Number(r.PlanNum), EnrollmentVerified: dateOnly(r.EnrollmentVerified) || null, BenefitsVerified: dateOnly(r.BenefitsVerified) || null })),
+  },
+
+  insurance_plan_usage: {
+    category: "insurance",
+    description: "How many subscribers and patients use each of some insurance plans, so a change to a shared plan can say who else it affects (issue #56).",
+    params: { plans: { type: "ids", required: true } },
+    columns: ["PlanNum", "Subscribers", "PatientsOnPlan"],
+    sql: (p) => `SELECT ip.PlanNum,
+  (SELECT COUNT(*) FROM inssub s WHERE s.PlanNum = ip.PlanNum) AS Subscribers,
+  (SELECT COUNT(DISTINCT pp.PatNum) FROM patplan pp JOIN inssub s ON s.InsSubNum = pp.InsSubNum WHERE s.PlanNum = ip.PlanNum) AS PatientsOnPlan
+FROM insplan ip WHERE ip.PlanNum IN (${p.plans}) ORDER BY ip.PlanNum`,
+    post: (rows) => rows.map((r) => ({ PlanNum: Number(r.PlanNum), Subscribers: Number(r.Subscribers), PatientsOnPlan: Number(r.PatientsOnPlan) })),
   },
 
   insurance_remaining: {
