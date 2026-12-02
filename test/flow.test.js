@@ -55,7 +55,10 @@ test('breakdown (full reports): maximum, deductible, coverage, limits, estimate 
   const r = await a.request('GET', '/patient/101', { roles: 'doctor' });
   assert.equal(r.status, 200);
   assert.match(r.text, /Example Dental PPO/);
-  assert.match(r.text, /\$1,100\.00/); // 1500 max − 400 used
+  // Benefits left, shared design: $1,100 of $1,500 (1500 max − 400 used), green (at or above $500).
+  assert.match(r.text, /class="tdc-benefits" data-status="ok"[\s\S]*?\$1,100<\/span> of \$1,500 left/);
+  assert.match(r.text, /--tdc-pct:73\.3%/);
+  assert.match(r.text, /not a live check with the insurer/);
   assert.match(r.text, /\$50\.00 of \$50\.00/); // deductible met
   assert.match(r.text, /Crowns<\/th><td class="ins-mono">50%/);
   assert.match(r.text, /used by 2 patients/);
@@ -68,7 +71,7 @@ test('breakdown (only the old reports): partial, says so, no crash', async (t) =
   const r = await a.request('GET', '/patient/101', { roles: 'front' });
   assert.equal(r.status, 200);
   assert.match(r.text, /Partial breakdown/);
-  assert.match(r.text, /\$1,100\.00/);
+  assert.match(r.text, /\$1,100<\/span> of \$1,500 left/);
   assert.match(r.text, /not known/); // no coverage % yet
 });
 
@@ -116,7 +119,9 @@ test('card: read → check → Confirm updates the existing coverage, writes a c
   assert.match(c.location, /\/done\//);
   assert.deepEqual(a.gateway.o.writes.map((w) => w.tool), ['od_ins_update_coverage', 'od_add_commlog', 'od_ins_mark_verified']);
   assert.deepEqual(a.gateway.o.insverify.map((v) => [v.PatPlanNum, v.kind]), [[21, 'enrollment']]);
-  assert.equal(a.gateway.o.writes[0].args.expect.subscriber_id, 'FAKE101');
+  // Only what changed, with what Open Dental showed for it (opendental-claude#56).
+  assert.deepEqual(a.gateway.o.writes[0].args.changes, { subscriber_id: 'NEW555' });
+  assert.deepEqual(a.gateway.o.writes[0].args.expect, { subscriber_id: 'FAKE101' });
   assert.equal(a.gateway.o.subs.find((s) => s.InsSubNum === 11).SubscriberID, 'NEW555');
   const done = await a.request('GET', c.location.replace('/m/insurance', ''));
   assert.match(done.text, /Saved and checked/);
@@ -140,6 +145,7 @@ test('card for a patient with no insurance: new plan + add coverage; a retry nev
   let c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: d.version, action: 'confirm', plan: 'new', ordinal: '1', relationship: '0' }) });
   assert.match(c.location, /\/draft\//);
   assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_create_plan', 'od_ins_add_coverage']);
+  assert.equal(g.o.writes[1].args.relationship, 'Self');
   d = a.store.getDraft(id);
   assert.ok(d.steps.planNum && d.steps.coverage);
   c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: d.version, action: 'confirm' }) });
@@ -171,9 +177,10 @@ test('booklet: differences flagged, shared plan needs a tick, Confirm updates on
   const v = a.store.getDraft(id).version;
   c = await a.request('POST', `/draft/${id}`, { body: `version=${v}&action=confirm&sel=annualMax&sel=cov%3Acrowns&sharedOk=1` });
   assert.match(c.location, /\/done\//);
-  assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_set_benefits', 'od_ins_set_benefits', 'od_add_commlog', 'od_ins_mark_verified']);
+  assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_set_benefits', 'od_add_commlog', 'od_ins_mark_verified']);
+  assert.equal(g.o.writes[0].args.changes.length, 2); // one call for the plan
   assert.deepEqual(g.o.insverify.map((v) => [v.PatPlanNum, v.kind]), [[21, 'benefits']]);
-  assert.equal(g.o.writes[0].args.changes[0].expect.MonetaryAmt, 1500);
+  assert.deepEqual(g.o.writes[0].args.changes[0], { benefit_num: 1000, set: { monetary_amt: 2000 }, expect: { monetary_amt: 1500 } });
   assert.equal(g.o.benefits.find((b) => b.PlanNum === 1 && b.BenefitType === 1 && b.CovCatNum === 7).Percent, 60);
   assert.match(g.o.commlogs[0].Note, /^Benefits verified 11\/16\/2026 by Jo Front/);
   assert.match(g.o.commlogs[0].Note, /Waiting period: Crowns: 12 months/);
@@ -296,4 +303,64 @@ test('frequency rules are compared by what they mean, not how Open Dental stores
   assert.equal(d.length, 1);
   assert.equal(d[0].same, true);
   assert.equal(d[0].change, null);
+});
+
+test('booklet: new rows are added with the API\'s words (frequency and coverage)', async (t) => {
+  const claude = fakeClaude({ record_benefits: BOOKLET_ANSWER });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g });
+  const { url } = JSON.parse((await a.request('POST', '/patient/8133/read', { body: { kind: 'booklet', text: 'Invented.' } })).text);
+  const id = draftIdFrom(url);
+  const d = a.store.getDraft(id);
+  const pano = d.differences.find((x) => x.key === 'freq:D0330').change;
+  assert.deepEqual(pano, { set: { benefit_type: 'Limitations', proc_code: 'D0330', coverage_level: 'None', quantity: 5, quantity_qualifier: 'Years', time_period: 'None' } });
+  const crowns = d.differences.find((x) => x.key === 'cov:crowns').change;
+  assert.deepEqual(crowns, { set: { benefit_type: 'CoInsurance', cov_cat_num: 7, percent: 60, time_period: 'None', coverage_level: 'None' } });
+  const c = await a.request('POST', `/draft/${id}`, { body: `version=${d.version}&action=confirm&sel=freq%3AD0330&sel=cov%3Acrowns&sel=annualMax` });
+  assert.match(c.location, /\/done\//);
+  const done = await a.request('GET', c.location.replace('/m/insurance', ''));
+  assert.match(done.text, /Saved and checked/);
+});
+
+test('card: "Self" with someone else as subscriber is caught before anything is written', async (t) => {
+  const claude = fakeClaude({ record_card: { ...CARD_ANSWER, carrier: 'Brand New Dental', group_number: 'NEW-2' } });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g });
+  const { url } = JSON.parse((await a.request('POST', '/patient/103/read', { body: { kind: 'card', mediaType: 'image/png', base64: PHOTO } })).text);
+  const id = draftIdFrom(url);
+  const d = a.store.getDraft(id);
+  await a.request('POST', `/draft/${id}`, { body: a.form({ version: d.version, action: 'confirm', plan: 'new', ordinal: '1', relationship: '0', subscriber: '101' }) });
+  assert.equal(g.o.writes.length, 0); // refused before anything was written
+  assert.match((await a.request('GET', `/draft/${id}`)).text, /&quot;Self&quot; means the patient is the subscriber|"Self" means the patient is the subscriber/);
+});
+
+test('booklet: a retry after a failure writes nothing twice', async (t) => {
+  const claude = fakeClaude({ record_benefits: BOOKLET_ANSWER });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g });
+  const { url } = JSON.parse((await a.request('POST', '/patient/8133/read', { body: { kind: 'booklet', text: 'Invented.' } })).text);
+  const id = draftIdFrom(url);
+  g.o.failNextWrite = 'od_add_commlog'; // benefits saved, then the commlog fails
+  let d = a.store.getDraft(id);
+  let c = await a.request('POST', `/draft/${id}`, { body: `version=${d.version}&action=confirm&sel=annualMax&sel=freq%3AD0330` });
+  assert.match(c.location, /\/draft\//);
+  assert.equal(g.o.writes.filter((w) => w.tool === 'od_ins_set_benefits').length, 1);
+  const rows = g.o.benefits.length;
+  d = a.store.getDraft(id);
+  c = await a.request('POST', `/draft/${id}`, { body: `version=${d.version}&action=confirm` });
+  assert.match(c.location, /\/done\//);
+  assert.equal(g.o.writes.filter((w) => w.tool === 'od_ins_set_benefits').length, 1); // not sent again
+  assert.equal(g.o.benefits.length, rows); // the new pano row wasn't added twice
+  assert.equal(g.o.commlogs.length, 1);
+});
+
+test('benefits left: amber below the low line, alert chip without a maximum', () => {
+  const { benefitsLeft } = require('../lib/pages');
+  assert.match(benefitsLeft({ annualMax: 1500, used: 1455, remaining: 45, carrier: 'Example' }), /data-status="warn"[\s\S]*\$45<\/span> of \$1,500 left/);
+  assert.match(benefitsLeft({ annualMax: 1500, used: 0, remaining: 1500 }), /data-status="ok"/);
+  assert.match(benefitsLeft({ annualMax: null }), /tdc-chip" data-status="alert">No ins max on file/);
+  process.env.INSURANCE_LOW = '50';
+  assert.match(benefitsLeft({ annualMax: 1500, remaining: 45 }), /data-status="warn"/);
+  assert.match(benefitsLeft({ annualMax: 1500, remaining: 60 }), /data-status="ok"/);
+  delete process.env.INSURANCE_LOW;
 });

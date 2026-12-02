@@ -1,6 +1,6 @@
 # What Insurance needs from the Connector (opendental-claude)
 
-Only the Connector agent changes opendental-claude. These are the requests, written so each can be pasted as its own issue there. Until they exist, Insurance is built and tested against **invented data** (`test/helpers.js` implements exactly what's described here), and on the demo or in the office it:
+Only the Connector agent changes opendental-claude. These are the requests, written so each can be pasted as its own issue there. All three are done (core 0.31.0). Before they existed, Insurance was built and tested against **invented data** (`test/helpers.js` implements exactly what's described here), and on the demo or in the office it:
 - shows what the **existing** reports give (`insurance_remaining`, `xray_history`, `patient_treatment_plan`), and
 - says plainly on the Confirm screen that saving to Open Dental waits for these tools. **Nothing is written.**
 
@@ -67,6 +67,6 @@ Common safety, every tool:
 
 | # | Request | Filed as | State |
 |---|---|---|---|
-| 1 | Insurance preset and demo test key | [opendental-claude#54](https://github.com/MULLET156/opendental-claude/issues/54) | **reads done** in 0.30.2 (key `insurance`); the writes join the preset with #56 |
+| 1 | Insurance preset and demo test key | [opendental-claude#54](https://github.com/MULLET156/opendental-claude/issues/54) | **done** (0.30.2 reads, 0.31.0 writes) |
 | 2 | Reports `insurance_coverage`, `insurance_benefits`, `insurance_verified` | [opendental-claude#55](https://github.com/MULLET156/opendental-claude/issues/55) | **done** in 0.30.0; Insurance uses them (0.2.0) |
-| 3 | Write tools `insurance-tools.js` (+ `od_ins_mark_verified`) | [opendental-claude#56](https://github.com/MULLET156/opendental-claude/issues/56) | in progress; coded values as numbers or words to agree; tested on 8133 before release |
+| 3 | Write tools `insurance-tools.js` (+ `od_ins_mark_verified`) | [opendental-claude#56](https://github.com/MULLET156/opendental-claude/issues/56) | **done** in 0.31.0, tested live on 8133 by the Connector. The tools take the API's words; Insurance translates the reports' numbers with the core's own lists. Insurance uses them from 0.3.0 |

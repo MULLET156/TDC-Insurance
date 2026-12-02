@@ -139,70 +139,105 @@ function fakeGateway({ opendental = 'demo', level = 'full' } = {}) {
     return jsonResponse(403, { error: { message: `Not allowed for this key: ${method} ${p}` } });
   }
 
-  // ---- the Connector's insurance tools, as requested (docs/connector-requests.md #3)
+  // ---- the Connector's insurance tools (core 0.31.0), as strict as the real ones:
+  // unknown fields refused, the API's words for coded values, expect on every update.
+  const W = require('../vendor/opendental-core/insurance-tools');
+  const bad = (m) => Object.assign(new Error(`${m} Nothing was changed.`), { code: 'bad_input' });
+  const only = (name, obj, keys) => { for (const k of Object.keys(obj || {})) if (!keys.includes(k)) throw bad(`${name} has an unknown field "${k}".`); return obj || {}; };
+  const oneOf = (name, v, list) => { if (!list.includes(v)) throw bad(`${name} must be one of: ${list.join(', ')}.`); return list.indexOf(v); };
+  const checkExpect = (expect, now) => { for (const [k, v] of Object.entries(expect)) if (String(v ?? '').toLowerCase() !== String(now[k] ?? '').toLowerCase()) throw Object.assign(new Error('Open Dental changed since you looked.'), { code: 'changed' }); };
   function buildInsuranceTools() {
-    const tool = (n, run) => ({ name: n, run: async (a) => {
+    const tool = (n, keys, run) => ({ name: n, run: async (a) => {
+      only('input', a, keys);
       if (o.failNextWrite === n) { o.failNextWrite = null; throw Object.assign(new Error('Fake failure for the test'), { status: 500 }); }
       if (n !== 'od_ins_find_plans') o.writes.push({ tool: n, args: JSON.parse(JSON.stringify(a)) });
       return { results: await run(a) };
     } });
-    const pat = (n) => { if (!o.patients.some((p) => p.PatNum === Number(n))) throw Object.assign(new Error('Patient not found'), { status: 404 }); };
-    const changed = () => Object.assign(new Error('Open Dental changed since you looked.'), { code: 'changed' });
+    const pat = (n) => { if (!o.patients.some((p) => p.PatNum === Number(n))) throw Object.assign(new Error('Patient not found'), { code: 'not_found' }); };
     return [
-      tool('od_ins_find_plans', (a) => o.plans.filter((pl) => {
+      tool('od_ins_find_plans', ['carrier_name', 'group_num', 'elect_id'], (a) => o.plans.filter((pl) => {
         const c = carrierOf(pl);
         return (!a.carrier_name || c.CarrierName.toLowerCase().includes(String(a.carrier_name).toLowerCase().slice(0, 6))) && (!a.group_num || pl.GroupNum === a.group_num);
       }).map((pl) => ({ PlanNum: pl.PlanNum, CarrierNum: pl.CarrierNum, CarrierName: carrierOf(pl).CarrierName, GroupName: pl.GroupName, GroupNum: pl.GroupNum, ElectID: carrierOf(pl).ElectID, PatientsOnPlan: patientsOnPlan(pl.PlanNum) }))),
-      tool('od_ins_create_plan', (a) => {
+      tool('od_ins_create_plan', ['carrier_name', 'elect_id', 'phone', 'address', 'city', 'state', 'zip', 'group_name', 'group_num', 'month_renew', 'plan_type'], (a) => {
         let c = o.carriers.find((x) => x.CarrierName === a.carrier_name);
+        if (c && a.group_num && o.plans.some((pl) => pl.CarrierNum === c.CarrierNum && pl.GroupNum === a.group_num)) throw Object.assign(new Error('That carrier already has a plan with that group number.'), { code: 'exists' });
         const createdCarrier = !c;
         if (!c) { c = { CarrierNum: o.carriers.length + 1, CarrierName: a.carrier_name, ElectID: a.elect_id || '', Phone: a.phone || '', Address: a.address || '', City: '', State: '', Zip: '' }; o.carriers.push(c); }
         const pl = { PlanNum: 100 + o.plans.length, CarrierNum: c.CarrierNum, GroupName: a.group_name || '', GroupNum: a.group_num || '', MonthRenew: 0, PlanType: '' };
         o.plans.push(pl);
         return { PlanNum: pl.PlanNum, CarrierNum: c.CarrierNum, createdCarrier };
       }),
-      tool('od_ins_add_coverage', (a) => {
+      tool('od_ins_add_coverage', ['pat_num', 'plan_num', 'subscriber_pat_num', 'subscriber_id', 'relationship', 'ordinal', 'date_effective'], (a) => {
         pat(a.pat_num);
-        let s = o.subs.find((x) => x.PlanNum === a.plan_num && x.Subscriber === a.subscriber_pat_num && x.SubscriberID === a.subscriber_id);
-        if (!s) { s = { InsSubNum: 200 + o.subs.length, PlanNum: a.plan_num, Subscriber: a.subscriber_pat_num, SubscriberID: a.subscriber_id, DateEffective: TODAY }; o.subs.push(s); }
-        if (o.patplans.some((pp) => pp.PatNum === a.pat_num && pp.InsSubNum === s.InsSubNum)) throw new Error('The patient already has this coverage.');
-        const pp = { PatPlanNum: 300 + o.patplans.length, PatNum: a.pat_num, InsSubNum: s.InsSubNum, Ordinal: a.ordinal, Relationship: a.relationship };
+        const rel = oneOf('relationship', a.relationship, W.RELATIONSHIP);
+        if (a.relationship === 'Self' && a.subscriber_pat_num !== a.pat_num) throw bad('relationship "Self" means the patient is the subscriber.');
+        if (a.relationship !== 'Self' && a.subscriber_pat_num === a.pat_num) throw bad('the patient is the subscriber, so relationship must be "Self".');
+        if (o.patplans.some((pp) => pp.PatNum === a.pat_num && pp.Ordinal === a.ordinal)) throw bad(`Patient ${a.pat_num} already has coverage as number ${a.ordinal}.`);
+        let sub = o.subs.find((x) => x.PlanNum === a.plan_num && x.Subscriber === a.subscriber_pat_num && x.SubscriberID === a.subscriber_id);
+        if (!sub) { sub = { InsSubNum: 200 + o.subs.length, PlanNum: a.plan_num, Subscriber: a.subscriber_pat_num, SubscriberID: a.subscriber_id, DateEffective: TODAY }; o.subs.push(sub); }
+        if (o.patplans.some((pp) => pp.PatNum === a.pat_num && pp.InsSubNum === sub.InsSubNum)) throw Object.assign(new Error('The patient already has this coverage.'), { code: 'exists' });
+        const pp = { PatPlanNum: 300 + o.patplans.length, PatNum: a.pat_num, InsSubNum: sub.InsSubNum, Ordinal: a.ordinal, Relationship: rel };
         o.patplans.push(pp);
-        return { InsSubNum: s.InsSubNum, PatPlanNum: pp.PatPlanNum };
+        return { InsSubNum: sub.InsSubNum, PatPlanNum: pp.PatPlanNum, Ordinal: a.ordinal, Relationship: a.relationship };
       }),
-      tool('od_ins_update_coverage', (a) => {
+      tool('od_ins_update_coverage', ['pat_num', 'pat_plan_num', 'changes', 'expect'], (a) => {
         pat(a.pat_num);
+        const ch = only('changes', a.changes, ['subscriber_id', 'relationship', 'ordinal', 'date_effective', 'date_term']);
+        if (!Object.keys(ch).length) throw bad('changes is empty.');
+        for (const k of Object.keys(ch)) if (!a.expect || !(k in a.expect)) throw bad(`expect needs ${k}.`);
         const pp = o.patplans.find((x) => x.PatPlanNum === a.pat_plan_num && x.PatNum === a.pat_num);
-        if (!pp) throw new Error('That coverage is not on this patient.');
-        const s = o.subs.find((x) => x.InsSubNum === pp.InsSubNum);
-        if (a.expect && a.expect.subscriber_id !== undefined && a.expect.subscriber_id !== s.SubscriberID) throw changed();
-        if (a.changes.subscriber_id !== undefined) s.SubscriberID = a.changes.subscriber_id;
-        if (a.changes.relationship !== undefined) pp.Relationship = a.changes.relationship;
-        return { InsSubNum: s.InsSubNum, PatPlanNum: pp.PatPlanNum };
+        if (!pp) throw Object.assign(new Error('That coverage is not on this patient.'), { code: 'forbidden' });
+        const s2 = o.subs.find((x) => x.InsSubNum === pp.InsSubNum);
+        checkExpect(Object.fromEntries(Object.keys(ch).map((k) => [k, a.expect[k]])), { subscriber_id: s2.SubscriberID, relationship: W.RELATIONSHIP[pp.Relationship], ordinal: pp.Ordinal });
+        if ('subscriber_id' in ch) s2.SubscriberID = ch.subscriber_id;
+        if ('relationship' in ch) pp.Relationship = oneOf('relationship', ch.relationship, W.RELATIONSHIP);
+        return { PatPlanNum: pp.PatPlanNum, InsSubNum: s2.InsSubNum, SubscriberID: s2.SubscriberID, Relationship: W.RELATIONSHIP[pp.Relationship] };
       }),
-      tool('od_ins_update_plan', () => ({})),
-      tool('od_ins_set_benefits', (a) => {
-        for (const ch of a.changes) {
-          if (ch.benefit_num) {
-            const b = o.benefits.find((x) => x.BenefitNum === ch.benefit_num && x.PlanNum === a.plan_num);
-            if (!b) throw new Error('No such benefit on this plan.');
-            for (const [k, v] of Object.entries(ch.expect || {})) if (Number(b[k]) !== Number(v)) throw changed();
-            Object.assign(b, ch.set);
-          } else {
-            bft({ PlanNum: a.plan_num, ...ch.set, CodeNum: ch.set.ProcCode ? 1 : (ch.set.CodeNum || 0) });
+      tool('od_ins_update_plan', ['plan_num', 'changes', 'expect'], () => ({})),
+      tool('od_ins_set_benefits', ['plan_num', 'changes'], (a) => {
+        const KEYS = ['benefit_type', 'coverage_level', 'cov_cat_num', 'percent', 'monetary_amt', 'time_period', 'quantity_qualifier', 'quantity', 'proc_code', 'code_group_num'];
+        const ENUM = { benefit_type: ['BenefitType', W.BENEFIT_TYPE], coverage_level: ['CoverageLevel', W.COVERAGE_LEVEL], time_period: ['TimePeriod', W.TIME_PERIOD], quantity_qualifier: ['QuantityQualifier', W.QUANTITY_QUALIFIER] };
+        const NUM = { cov_cat_num: 'CovCatNum', percent: 'Percent', monetary_amt: 'MonetaryAmt', quantity: 'Quantity', code_group_num: 'CodeGroupNum' };
+        const toRow = (set) => {
+          const row = {};
+          for (const [k, v] of Object.entries(set)) {
+            if (ENUM[k]) row[ENUM[k][0]] = oneOf(k, v, ENUM[k][1]);
+            else if (NUM[k]) { if (typeof v !== 'number') throw bad(`${k} must be a number.`); row[NUM[k]] = v; }
+            else if (k === 'proc_code') { row.ProcCode = v; row.CodeNum = 1; }
           }
-        }
+          return row;
+        };
+        // check everything first (like the real tool), then save
+        const steps = a.changes.map((c, i) => {
+          only(`changes[${i}]`, c, ['benefit_num', 'set', 'expect']);
+          const set = only(`changes[${i}].set`, c.set, KEYS);
+          const row = toRow(set);
+          if (c.benefit_num === undefined) {
+            if (!set.benefit_type || !set.coverage_level) throw bad('a new benefit needs benefit_type and coverage_level.');
+            if (c.expect !== undefined) throw bad('expect is only for updates.');
+            return { row };
+          }
+          const b = o.benefits.find((x) => x.BenefitNum === c.benefit_num && x.PlanNum === a.plan_num && !x.PatPlanNum);
+          if (!b) throw Object.assign(new Error('No such plan-level benefit.'), { code: 'forbidden' });
+          for (const k of Object.keys(set)) if (!c.expect || !(k in c.expect)) throw bad(`expect needs ${k}.`);
+          const now = Object.fromEntries(Object.keys(set).map((k) => [k, ENUM[k] ? ENUM[k][1][b[ENUM[k][0]]] : k === 'proc_code' ? b.ProcCode : b[NUM[k]]]));
+          checkExpect(c.expect, now);
+          return { b, row };
+        });
+        for (const st of steps) { if (st.b) Object.assign(st.b, st.row); else bft({ PlanNum: a.plan_num, ...st.row }); }
         return { benefits: o.benefits.filter((b) => b.PlanNum === a.plan_num) };
       }),
-      tool('od_ins_mark_verified', (a) => {
+      tool('od_ins_mark_verified', ['pat_num', 'pat_plan_num', 'kind', 'date'], (a) => {
         pat(a.pat_num);
-        if (!o.patplans.some((pp) => pp.PatPlanNum === a.pat_plan_num && pp.PatNum === a.pat_num)) throw new Error('That coverage is not on this patient.');
-        if (!['enrollment', 'benefits'].includes(a.kind)) throw new Error('kind must be enrollment or benefits');
+        if (!o.patplans.some((pp) => pp.PatPlanNum === a.pat_plan_num && pp.PatNum === a.pat_num)) throw Object.assign(new Error('That coverage is not on this patient.'), { code: 'forbidden' });
+        oneOf('kind', a.kind, ['enrollment', 'benefits']);
         o.insverify.push({ PatPlanNum: a.pat_plan_num, kind: a.kind, date: TODAY });
-        return { ok: true };
+        return { PatPlanNum: a.pat_plan_num, kind: a.kind, DateLastVerified: TODAY };
       }),
-      tool('od_add_commlog', (a) => {
+      tool('od_add_commlog', ['pat_num', 'note', 'comm_type', 'mode'], (a) => {
         pat(a.pat_num);
+        if (typeof a.note !== 'string' || !a.note.trim() || a.note.length > 2000) throw bad('note must be 1-2000 characters.');
         const c = { CommlogNum: 700 + o.commlogs.length, PatNum: a.pat_num, Note: a.note };
         o.commlogs.push(c);
         return { CommlogNum: c.CommlogNum };

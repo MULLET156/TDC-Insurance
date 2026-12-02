@@ -19,8 +19,7 @@
 .ins-plan h3 { margin: 0; }
 .ins-plan h4 { margin: 14px 0 4px; }
 .ins-plan-head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
-.ins-max { display: grid; gap: 6px; margin: 8px 0 12px; }
-.ins-meter { width: 100%; max-width: 360px; }
+.ins-plan .tdc-benefits { margin: 4px 0 14px; }
 .ins-kv th { width: 42%; text-align: left; font-weight: 600; }
 .ins-verify { display: grid; gap: 8px; margin-top: 16px; }
 
