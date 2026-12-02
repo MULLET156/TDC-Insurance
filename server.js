@@ -18,6 +18,7 @@ if (configDir) loadEnv(path.join(configDir, '.env'));
 const { createApp } = require('./lib/app');
 const { createSwitchableOd } = require('./lib/od');
 const { createClaude } = require('./lib/claude');
+const { watchRecheck } = require('./lib/recheck');
 const { createStore } = require('./lib/store');
 const { createSettings } = require('./lib/shared-config');
 const { parseWritePatNums } = require('./lib/writer');
@@ -87,10 +88,14 @@ try {
   app = createApp({ getSecret: () => settings.get('MODULE_SECRET'), demoOnly, od, claude, store, writePatNums, settings });
 } catch (e) { fail(e.message); }
 
+// CONTRACT §8: the Dashboard's recheck file, next to module.env.
+const recheck = watchRecheck({ file: path.join(path.dirname(sharedFile), 'recheck'), onRecheck: () => app.recheck(), log: (l) => console.log(l) });
+
 app.server.listen(port, host, async () => {
   console.log(`Insurance listening on http://${host}:${port}/  (${demoOnly ? 'TDC_DEMO_ONLY: demo Open Dental only' : 'demo or real Open Dental'}, writes on real data: ${writePatNums === 'all' ? 'any patient' : `PatNum ${writePatNums.join(', ')} only (demo database: any)`})`);
   await app.start();
+  recheck.start();
   console.log(app.state.paused ? `Paused: ${app.state.paused}` : `Open Dental: ${app.state.openDental === 'demo' ? 'the demo database' : 'the practice\'s own'}.`);
   if (!od.canWrite()) console.log('Saving to Open Dental waits for the Connector\'s insurance tools (docs/connector-requests.md); everything else works.');
 });
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { app.stop(); settings.stop(); app.server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { app.stop(); recheck.stop(); settings.stop(); app.server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); });

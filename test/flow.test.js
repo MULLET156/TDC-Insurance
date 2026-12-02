@@ -364,3 +364,43 @@ test('benefits left: amber below the low line, alert chip without a maximum', ()
   assert.match(benefitsLeft({ annualMax: 1500, remaining: 60 }), /data-status="ok"/);
   delete process.env.INSURANCE_LOW;
 });
+
+test('Claude 5.5: no forced tool choice; a text-only answer gets one reminder, then works', async (t) => {
+  const claude = fakeClaude({ record_card: CARD_ANSWER, textFirst: true });
+  const a = await startApp(t, { claude });
+  const r = await a.request('POST', '/patient/101/read', { body: { kind: 'card', mediaType: 'image/jpeg', base64: PHOTO } });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(claude.calls.length, 2);
+  assert.deepEqual(claude.calls[0].tool_choice, { type: 'auto' });
+  assert.ok(claude.calls[0].max_tokens >= 16000);
+  // The reminder sends the first answer back unchanged (thinking included).
+  assert.equal(claude.calls[1].messages[1].role, 'assistant');
+  assert.equal(claude.calls[1].messages[1].content[0].type, 'thinking');
+  assert.match(claude.calls[1].messages[2].content, /Call record_card/);
+});
+
+test('Claude never calls the tool: a plain error, nothing kept', async (t) => {
+  const claude = fakeClaude({});
+  claude.answers.textFirst = true;
+  const a = await startApp(t, { claude });
+  const r = await a.request('POST', '/patient/101/read', { body: { kind: 'eob', text: 'Invented' } });
+  assert.equal(r.status, 422);
+  assert.match(JSON.parse(r.text).error, /Claude/);
+  assert.equal(a.store.listDrafts().length, 0);
+});
+
+test('recheck file (CONTRACT §8): clears what was remembered, checks demo/real again, deletes the file', async (t) => {
+  const { watchRecheck } = require('../lib/recheck');
+  const g = fakeGateway();
+  const a = await startApp(t, { gateway: g });
+  assert.equal(a.app.state.openDental, 'demo');
+  const file = path.join(a.dir, 'recheck');
+  fs.writeFileSync(file, '');
+  g.o.health.opendental = 'real'; // the Dashboard switched the gateway to the real Open Dental
+  const w = watchRecheck({ file, onRecheck: () => a.app.recheck() });
+  assert.equal(await w.tick(), true);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(a.app.state.openDental, null); // TDC_DEMO_ONLY: real → paused
+  assert.match(a.app.state.paused, /real Open Dental/);
+  assert.equal(await w.tick(), false); // nothing to do without the file
+});
