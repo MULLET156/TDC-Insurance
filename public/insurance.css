@@ -29,7 +29,12 @@
 .ins-read.ins-checking #ins-read-form { display: none; }
 .ins-preview { margin: 0; position: sticky; top: 8px; }
 .ins-preview img { display: block; max-width: 100%; height: auto; border-radius: 8px; }
-.ins-file input[type=file] { display: block; margin-top: 6px; min-height: 44px; }
+.ins-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ins-file > span:first-child { flex-basis: 100%; font-weight: 600; }
+/* The browser's own picker is hidden but still reachable; the label is the button (DESIGN.md buttons). */
+.ins-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.ins-file-input:focus-visible + label { outline: 2px solid var(--tdc-accent); outline-offset: 2px; }
+.ins-file-name { overflow-wrap: anywhere; }
 .ins-status { min-height: 1.5em; font-weight: 600; }
 
 /* Draft / check form */

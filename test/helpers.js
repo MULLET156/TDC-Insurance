@@ -136,6 +136,7 @@ function fakeGateway({ opendental = 'demo', level = 'full' } = {}) {
       return x ? jsonResponse(200, { ...x, SSN: '000-00-0000' }) : jsonResponse(404, { error: { message: 'Patient not found' } });
     }
     if (p === '/covcats') return jsonResponse(200, o.level === 'full' ? o.covcats : []);
+    if (p === '/commlogs' && method === 'GET') return jsonResponse(200, o.commlogs.filter((c) => c.PatNum === Number(q.PatNum)));
     return jsonResponse(403, { error: { message: `Not allowed for this key: ${method} ${p}` } });
   }
 
@@ -150,6 +151,7 @@ function fakeGateway({ opendental = 'demo', level = 'full' } = {}) {
     const tool = (n, keys, run) => ({ name: n, run: async (a) => {
       only('input', a, keys);
       if (o.failNextWrite === n) { o.failNextWrite = null; throw Object.assign(new Error('Fake failure for the test'), { status: 500 }); }
+      if (o.savedButNotApplied === n) { o.savedButNotApplied = null; o.writes.push({ tool: n, args: JSON.parse(JSON.stringify(a)) }); await run(a); throw Object.assign(new Error('Open Dental accepted the change but the log doesn\'t show it.'), { code: 'not_applied' }); }
       if (n !== 'od_ins_find_plans') o.writes.push({ tool: n, args: JSON.parse(JSON.stringify(a)) });
       return { results: await run(a) };
     } });

@@ -1,6 +1,6 @@
 {
   "name": "tdc-insurance",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Dental Office Suite module: read insurance cards, explain benefit booklets and EOBs in plain words, show benefit breakdowns, save to Open Dental after Confirm, and print a sheet for the patient.",
   "private": true,
   "main": "server.js",
