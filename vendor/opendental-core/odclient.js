@@ -199,6 +199,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param {number} [opts.maxResponseBytes=20MB]
  * @param {string} [opts.plan]          Open Dental API plan for cloud pacing: read-all | standard | enterprise.
  * @param {number} [opts.minIntervalMs] Spacing between requests; overrides plan. Default: plan pacing for the cloud API, 0 otherwise.
+ * @param {number} [opts.concurrency]   Requests at once (1-8). Default 4 on a local Open Dental or API Service,
+ *                                      1 when requests are spaced (the cloud API). Issue #66.
  * @param {number} [opts.maxRetries=3]  Retries on 429/502/503/504.
  * @param {number} [opts.maxRetryWaitMs=30000]
  * @param {Function} [opts.fetch]       Injected fetch for tests.
@@ -229,18 +231,41 @@ function createClient(opts = {}) {
   const maxRetryWaitMs = opts.maxRetryWaitMs ?? 30000;
   const fetchImpl = opts.fetch || globalThis.fetch;
 
-  // Serialize requests and keep them spaced (Open Dental throttles per customer key).
-  let chain = Promise.resolve();
+  // How many requests run at once (issue #66). The cloud API throttles per customer key, so
+  // spaced requests go one at a time; a local Open Dental or API Service takes a few at once
+  // (one at a time made a cold page wait over a minute behind the others).
+  let concurrency = opts.concurrency;
+  if (concurrency === undefined || concurrency === null || concurrency === "") concurrency = minIntervalMs > 0 ? 1 : 4;
+  concurrency = Number(concurrency);
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
+    throw new ODError("Requests at once (concurrency) must be a whole number from 1 to 8.", { code: "config" });
+  }
+  if (minIntervalMs > 0) concurrency = 1;
+  let active = 0;
   let lastStart = 0;
+  const waiting = [];
+  function pump() {
+    while (active < concurrency && waiting.length) {
+      const job = waiting.shift();
+      active++;
+      (async () => {
+        const wait = lastStart + minIntervalMs - Date.now();
+        if (wait > 0) await sleep(wait);
+        lastStart = Date.now();
+        return job.fn();
+      })()
+        .then(job.resolve, job.reject)
+        .finally(() => {
+          active--;
+          pump();
+        });
+    }
+  }
   function schedule(fn) {
-    const run = chain.then(async () => {
-      const wait = lastStart + minIntervalMs - Date.now();
-      if (wait > 0) await sleep(wait);
-      lastStart = Date.now();
-      return fn();
+    return new Promise((resolve, reject) => {
+      waiting.push({ fn, resolve, reject });
+      pump();
     });
-    chain = run.catch(() => {});
-    return run;
   }
 
   function buildUrl(path, params) {
@@ -374,10 +399,29 @@ function createClient(opts = {}) {
     return getAll("/queries/ShortQuery", {}, { limit, method: "PUT", body: { SqlCommand: safe } });
   }
 
-  return { mode: "direct", baseUrl, isCloud, maxRows, minIntervalMs, request, getAll, shortQuery };
+  return { mode: "direct", baseUrl, isCloud, maxRows, minIntervalMs, concurrency, request, getAll, shortQuery };
+}
+
+/**
+ * Every row of a list (all pages). Open Dental hands out lists 100 at a time, oldest first,
+ * so one plain GET misses anything newer (issue #71). Works with the direct and gateway clients.
+ */
+async function listAll(od, path, params = {}) {
+  const p = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== null && v !== ""));
+  if (typeof od.getAll !== "function") {
+    const r = await od.request("GET", path, { params: p });
+    return Array.isArray(r) ? r : [];
+  }
+  const { rows, truncated } = await od.getAll(path, p, { allRows: true });
+  // Never act on part of a list: a check could miss a record and write a duplicate.
+  if (truncated) {
+    throw new ODError(`Open Dental has more than ${rows.length} rows for ${path}, more than this connection reads at once. Nothing was changed.`, { code: "too_many" });
+  }
+  return (rows || []).filter((r) => r && typeof r === "object");
 }
 
 module.exports = {
+  listAll,
   CLOUD_URL,
   PLAN_INTERVAL_MS,
   ODError,

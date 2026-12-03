@@ -4,7 +4,7 @@
  * Each tool: { name, description, inputSchema, annotations, run(args) }.
  */
 
-const { ODError, redact, checkDate, checkDateTime, checkPattern, recordId } = require("./odclient");
+const { ODError, listAll, redact, checkDate, checkDateTime, checkPattern, recordId } = require("./odclient");
 const { runReport, describeReports } = require("./reports");
 
 const READ = { readOnlyHint: true, openWorldHint: true };
@@ -344,8 +344,8 @@ function buildTools(od, { allowWrites = false, allowChartChanges = false } = {})
         }
         const created = await od.request("POST", "/commlogs", { body });
         const num = Number(created && created.CommlogNum);
-        const list = await od.request("GET", "/commlogs", { params: { PatNum: body.PatNum } });
-        if (!num || !(Array.isArray(list) && list.some((c) => Number(c.CommlogNum) === num))) {
+        const list = await listAll(od, "/commlogs", { PatNum: body.PatNum }); // every page (#71)
+        if (!num || !(list.some((c) => Number(c.CommlogNum) === num))) {
           throw new ODError("Open Dental accepted the commlog but it isn't in the patient's communication log. Check before retrying.", { code: "not_applied" });
         }
         return out(created, { verified: "Read back from Open Dental after saving." });

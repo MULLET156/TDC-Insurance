@@ -21,7 +21,7 @@
  *  - Every change is read back from Open Dental; a change that didn't take is reported as NOT made.
  */
 
-const { ODError, redact, checkDate, recordId } = require("./odclient");
+const { ODError, listAll, redact, checkDate, recordId } = require("./odclient");
 
 const READ = { readOnlyHint: true, openWorldHint: true };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
@@ -106,8 +106,7 @@ function buildMedicationTools(od, { allowChartChanges = false } = {}) {
   }
 
   async function patMeds(patNum, includeDiscontinued = true) {
-    const rows = await od.request("GET", "/medicationpats", { params: { PatNum: patNum, includeDiscontinued: includeDiscontinued ? "true" : "false" } });
-    return Array.isArray(rows) ? rows : [];
+    return listAll(od, "/medicationpats", { PatNum: patNum, includeDiscontinued: includeDiscontinued ? "true" : "false" });
   }
   async function getPatMed(medPatNum, patNum) {
     const mp = await od.request("GET", `/medicationpats/${medPatNum}`);
@@ -243,6 +242,33 @@ function buildMedicationTools(od, { allowChartChanges = false } = {}) {
           throw new ODError(`Open Dental accepted the request but medication ${num} is still ${a.hidden ? "shown" : "hidden"}. Treat this change as NOT made (Open Dental 26.1.14+ is needed).`, { code: "not_applied" });
         }
         return out(shapeMed(after, byNum), { verified: "Read back from Open Dental after saving." });
+      },
+    },
+
+    {
+      name: "od_set_medication_notes",
+      annotations: WRITE,
+      description:
+        "CHART CHANGE. Replace the notes on a generic medication in the office's medication list (brands show their generic's notes, so set it on the generic). The office style is one short line: drug class and what it treats, e.g. 'Statin for treatment of high cholesterol'. Show the user the old and new note first. Needs Open Dental 26.1.14+.",
+      inputSchema: obj({ medication_num: int("MedicationNum of a generic."), notes: str("New notes; replaces the old ones. Empty text clears them.") }, ["medication_num", "notes"]),
+      run: async (a) => {
+        needChart();
+        const num = recordId("medication_num", a.medication_num);
+        if (typeof a.notes !== "string") throw new ODError("notes must be text.", { code: "bad_input" });
+        const notes = checkNote("notes", a.notes.trim(), 1000);
+        const { med } = await getMed(num);
+        const gen = Number(med.GenericNum || num);
+        if (gen !== num) {
+          throw new ODError(`"${med.MedName}" (${num}) is a brand; Open Dental keeps notes on its generic, medication ${gen}. Set the note there. Nothing was changed.`, { code: "bad_input" });
+        }
+        const before = String(med.Notes ?? "");
+        if (before.trim() === notes) return out({ MedicationNum: num, MedName: med.MedName, Notes: before }, { note: "Notes already match; nothing changed." });
+        await od.request("PUT", `/medications/${num}`, { body: { Notes: notes } });
+        const { med: after, byNum } = await getMed(num);
+        if (String(after.Notes ?? "").replace(/\r\n/g, "\n").trim() !== notes.replace(/\r\n/g, "\n")) {
+          throw new ODError(`Open Dental accepted the request but the notes on medication ${num} did not change. Treat this change as NOT made (Open Dental 26.1.14+ is needed).`, { code: "not_applied" });
+        }
+        return out({ before, after: shapeMed(after, byNum) }, { verified: "Read back from Open Dental after saving." });
       },
     },
 

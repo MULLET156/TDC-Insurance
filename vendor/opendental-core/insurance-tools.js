@@ -21,7 +21,7 @@
  * "Limitations", TimePeriod "CalendarYear", ...); these tools take and return those words.
  */
 
-const { ODError, checkDate, recordId } = require("./odclient");
+const { ODError, listAll, checkDate, recordId } = require("./odclient");
 const { runReport } = require("./reports");
 
 const READ = { readOnlyHint: true, openWorldHint: true };
@@ -143,10 +143,8 @@ function buildInsuranceTools(od, { allowWrites = false, today = localToday } = {
     if (!allowWrites) throw new ODError("Insurance changes are turned off for this connection. Nothing was changed.", { code: "forbidden" });
   };
   const get = (path, params) => od.request("GET", path, params ? { params } : {});
-  const list = async (path, params) => {
-    const r = await get(path, params);
-    return Array.isArray(r) ? r : [];
-  };
+  // Every page: Open Dental lists 100 at a time (#71).
+  const list = (path, params) => listAll(od, path, params);
 
   async function patient(patNum) {
     let p;
@@ -229,7 +227,10 @@ function buildInsuranceTools(od, { allowWrites = false, today = localToday } = {
           if (hit.length > 25) throw bad(`${hit.length} carriers match; narrow the carrier name or add the payer ID.`);
           plans = (await Promise.all(hit.map((c) => list("/insplans", { CarrierNum: c.CarrierNum })))).flat();
         } else {
-          plans = await list("/insplans");
+          plans = await list("/insplans").catch((e) => {
+            if (e && e.code === "too_many") throw bad("There are too many plans to search by group number alone. Add the carrier name or payer ID.");
+            throw e;
+          });
         }
         if (group) plans = plans.filter((p) => same(p.GroupNum, group));
         plans = plans.filter((p) => String(p.IsHidden) !== "true").slice(0, 200);
