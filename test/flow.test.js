@@ -107,7 +107,7 @@ test('card: read → check → Confirm updates the existing coverage, writes a c
   assert.equal(draft.plan.choice, 'existing');
   // Real Open Dental and patient 101: refused (writes go to 8133 only).
   a.app.state.openDental = 'real';
-  let c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: draft.version, action: 'confirm', plan: '1', action2: '' }) });
+  let c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: draft.version, action: 'confirm', plan: '1' }) });
   assert.equal(c.status, 303);
   assert.equal(a.gateway.o.writes.length, 0);
   assert.match((await a.request('GET', `/draft/${id}`)).text, /test patient/);
@@ -142,7 +142,7 @@ test('card for a patient with no insurance: new plan + add coverage; a retry nev
   assert.equal(d.plan.choice, 'new');
   assert.equal(d.coverage.action, 'add');
   g.o.failNextWrite = 'od_add_commlog'; // fails after the plan and coverage were written
-  let c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: d.version, action: 'confirm', plan: 'new', ordinal: '1', relationship: '0' }) });
+  let c = await a.request('POST', `/draft/${id}`, { body: a.form({ version: d.version, action: 'confirm', plan: 'new', coverage: 'add', ordinal: '1', relationship: '0' }) });
   assert.match(c.location, /\/draft\//);
   assert.deepEqual(g.o.writes.map((w) => w.tool), ['od_ins_create_plan', 'od_ins_add_coverage']);
   assert.equal(g.o.writes[1].args.relationship, 'Self');
@@ -476,4 +476,30 @@ test('Settings → Test Claude reads an invented card and says which model', asy
   assert.match(r.text, /Claude read the test card/);
   assert.match(r.text, /TEST123/);
   assert.doesNotMatch(JSON.stringify(claude.calls[0].messages), /Applewood/);
+});
+
+test('card Confirm posted the way a browser does (form fields first, the clicked button last)', async (t) => {
+  // The live test on 2026-12-02 found the coverage choice and the buttons both named "action":
+  // a browser sends the choice first, so Confirm was taken as Save. Nothing was written.
+  const claude = fakeClaude({ record_card: CARD_ANSWER });
+  const g = fakeGateway();
+  const a = await startApp(t, { claude, gateway: g });
+  const { url, html } = JSON.parse((await a.request('POST', '/patient/101/read', { body: { kind: 'card', mediaType: 'image/jpeg', base64: PHOTO } })).text);
+  // Only the buttons may be called "action".
+  const named = [...html.matchAll(/<(input|select|textarea|button)[^>]*name="action"[^>]*>/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(named)], ['button']);
+  // Every field in page order (checked radios and selected options only), then the button.
+  const fields = [];
+  for (const m of html.matchAll(/<(input|select)([^>]*)>([\s\S]*?<\/select>)?/g)) {
+    const attrs = m[2]; const name = (attrs.match(/name="([^"]+)"/) || [])[1];
+    if (!name) continue;
+    if (m[1] === 'select') { const opt = (m[3].match(/<option value="([^"]*)"[^>]*selected/) || m[3].match(/<option value="([^"]*)"/))[1]; fields.push([name, opt]); continue; }
+    if (/type="(radio|checkbox)"/.test(attrs) && !/ checked/.test(attrs)) continue;
+    fields.push([name, (attrs.match(/value="([^"]*)"/) || [, ''])[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&')]);
+  }
+  fields.push(['action', 'confirm']);
+  const id = draftIdFrom(url);
+  const c = await a.request('POST', `/draft/${id}`, { body: new URLSearchParams(fields).toString() });
+  assert.match(c.location, /\/done\//);
+  assert.ok(g.o.writes.some((w) => w.tool === 'od_add_commlog'));
 });
