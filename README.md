@@ -23,7 +23,7 @@ Copied from Voice Charting's design, and in places stricter:
 - **Every write is read back** and shown with ✓ or "Doesn't match".
 - **Progress is saved after each step**, so trying Confirm again never writes the same thing twice. If someone changed Open Dental in the meantime, Confirm stops and writes nothing more.
 - **Never deletes and never signs anything.** It doesn't touch claims, payments or the ledger.
-- **Real Open Dental: writes go only to the test patient (PatNum 8133)** until Ryan says otherwise (`WRITE_PATNUMS`). On the demo database, any invented patient.
+- **Real Open Dental: Confirm writes to any patient** (Ryan, 2026-12-02). To limit it while testing, set `WRITE_PATNUMS` to patient numbers, for example `8133`. On the demo database, any invented patient.
 - **Photos and documents live in memory only**, for the seconds Claude takes to read them. They are never saved to disk and never written to a log.
 
 ## What's ready, and what's waiting

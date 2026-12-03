@@ -14,7 +14,7 @@ services:
     environment:
       TZ: America/Los_Angeles # the Dashboard's Settings -> Office time zone takes over once set
       PORT: "3108"
-      WRITE_PATNUMS: "8133" # testing: Confirm writes only to the test patient. "all" when Ryan says so.
+      # WRITE_PATNUMS: "8133"  # uncomment to limit Confirm to test patients (default: all patients)
       # AUTO_UPDATE: "off"   # uncomment to turn nightly updates off here (wins over the Dashboard)
       # UPDATE_PIN: "0.2.0"  # uncomment to stay on one version (wins over the Dashboard)
     volumes:

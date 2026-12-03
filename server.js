@@ -45,7 +45,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) problems.push('PORT mus
 const host = env.HOST || '127.0.0.1';
 // CONTRACT §1: modules listen on 127.0.0.1 only; the Dashboard passes requests through.
 if (!LOOPBACK.includes(host)) problems.push('HOST must be 127.0.0.1: only the Dashboard may reach this module.');
-let writePatNums = [8133];
+let writePatNums = 'all';
 try { writePatNums = parseWritePatNums(env.WRITE_PATNUMS); } catch (e) { problems.push(e.message); }
 const dataDir = path.resolve(__dirname, String(env.DATA_DIR || (configDir ? path.join(configDir, 'data') : 'data')).replace(/^~(?=$|[\\/])/, os.homedir()));
 const sharedFile = env.MODULE_ENV_FILE || (configDir ? path.join(configDir, 'shared', 'module.env') : '/config/shared/module.env');
