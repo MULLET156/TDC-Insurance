@@ -34,6 +34,7 @@ test('health, signature, manifest', async (t) => {
   const m = JSON.parse((await a.request('GET', '/manifest.json', { user: 'dashboard', roles: 'system' })).text);
   assert.equal(m.id, 'insurance');
   assert.equal(m.opendental, 'write');
+  assert.deepEqual(m.uses, ['ai']);
   assert.equal(m.contract, 1);
   assert.ok(m.tiles.some((x) => x.id === 'verify'));
   assert.ok(!m.roles.includes('assistant'));
