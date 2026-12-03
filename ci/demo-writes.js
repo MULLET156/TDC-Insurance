@@ -58,7 +58,7 @@ const claudeFetch = async (url, init) => {
     const before = calls;
     const d = JSON.parse(fs.readFileSync(path.join(dir, 'drafts.json'), 'utf8'))[id];
     await pace();
-    const c = await req('POST', `/draft/${id}`, `version=${d.version}&action=confirm${form ? `&${form}` : ''}`);
+    const c = await req('POST', `/draft/${id}`, `version=${d.version}${form ? `&${form}` : ''}&action=confirm`);
     if (!c.location.includes('/done/')) {
       const page = await req('GET', `/draft/${id}`);
       const msg = (page.text.match(/<strong>([^<]{10,300})<\/strong>/) || [])[1] || page.text.slice(0, 200);
@@ -88,14 +88,14 @@ const claudeFetch = async (url, init) => {
   answer = { record_card: { carrier: primary.CarrierName, group_number: primary.GroupNum, member_id: `CI${Date.now() % 1e6}`, unclear: [], is_dental: true } };
   let r = await req('POST', `/patient/${withPlan.p.PatNum}/read`, { kind: 'card', mediaType: 'image/png', base64: Buffer.from('invented').toString('base64') });
   check('card read (covered patient)', r.status === 200, `HTTP ${r.status} ${r.text.slice(0, 200)}`);
-  let res = await confirm(draftId(r), `plan=${primary.PlanNum}&action=update%3A${primary.PatPlanNum}&ordinal=${primary.Ordinal}&relationship=${primary.Relationship}${Number(primary.Subscriber) !== withPlan.p.PatNum ? `&subscriber=${primary.Subscriber}` : ''}&memberId=${answer.record_card.member_id}&carrier=${encodeURIComponent(primary.CarrierName)}&groupNumber=${encodeURIComponent(primary.GroupNum)}`);
+  let res = await confirm(draftId(r), `plan=${primary.PlanNum}&coverage=update%3A${primary.PatPlanNum}&ordinal=${primary.Ordinal}&relationship=${primary.Relationship}${Number(primary.Subscriber) !== withPlan.p.PatNum ? `&subscriber=${primary.Subscriber}` : ''}&memberId=${answer.record_card.member_id}&carrier=${encodeURIComponent(primary.CarrierName)}&groupNumber=${encodeURIComponent(primary.GroupNum)}`);
   check('card Confirm → update coverage, commlog, verified, read back', res.ok, res.msg);
 
   // 2. Card for a patient with no insurance: new plan + coverage.
   const tag = `CI ${Date.now() % 1e6}`;
   answer = { record_card: { carrier: `ZZ CI Dental ${tag}`, group_number: tag.replace(' ', '-'), group_name: 'CI Group', member_id: 'CIMEMBER1', phone: '(541) 555-0100', unclear: [], is_dental: true } };
   r = await req('POST', `/patient/${without.PatNum}/read`, { kind: 'card', mediaType: 'image/png', base64: Buffer.from('invented').toString('base64') });
-  res = await confirm(draftId(r), 'plan=new&action=add&ordinal=1&relationship=0');
+  res = await confirm(draftId(r), 'plan=new&coverage=add&ordinal=1&relationship=0');
   check('card Confirm → new plan + add coverage, read back', res.ok, res.msg);
 
   // 3. Booklet on that new plan: adds a maximum, deductible, coverage % and a frequency.
