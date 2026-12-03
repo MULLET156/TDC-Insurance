@@ -503,3 +503,12 @@ test('card Confirm posted the way a browser does (form fields first, the clicked
   assert.match(c.location, /\/done\//);
   assert.ok(g.o.writes.some((w) => w.tool === 'od_add_commlog'));
 });
+
+test('WRITE_PATNUMS: empty means all patients; a list limits it', () => {
+  const { parseWritePatNums } = require('../lib/writer');
+  assert.equal(parseWritePatNums(''), 'all');
+  assert.equal(parseWritePatNums(undefined), 'all');
+  assert.equal(parseWritePatNums('ALL'), 'all');
+  assert.deepEqual(parseWritePatNums('8133, 42'), [8133, 42]);
+  assert.throws(() => parseWritePatNums('x'));
+});
