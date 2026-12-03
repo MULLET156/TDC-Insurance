@@ -7,7 +7,7 @@
  * and Open Dental's general write permission. Nothing here deletes a lab case.
  */
 
-const { ODError, redact, recordId, validDate } = require("./odclient");
+const { ODError, listAll, redact, recordId, validDate } = require("./odclient");
 const { runReport } = require("./reports");
 
 const READ = { readOnlyHint: true, openWorldHint: true };
@@ -116,8 +116,8 @@ function buildLabTools(od, { allowWrites = false } = {}) {
       description: "List the office's dental labs (LaboratoryNum, name, phone, email) with each lab's services and turnaround days (published and actual).",
       inputSchema: obj({ include_hidden: bool("Include hidden labs. Default false.") }),
       run: async (a) => {
-        const labs = await od.request("GET", "/laboratories");
-        const turns = await od.request("GET", "/labturnarounds").catch(() => []);
+        const labs = await listAll(od, "/laboratories");
+        const turns = await listAll(od, "/labturnarounds").catch(() => []);
         const list = (Array.isArray(labs) ? labs : []).filter((l) => a.include_hidden || !(l.IsHidden === true || l.IsHidden === "true"));
         return out(
           list.map((l) => ({

@@ -65,6 +65,17 @@ const TYPES = {
       return clean.map((c) => `'${c}'`).join(",");
     },
   },
+  // Issue #73: the start of procedure codes, e.g. ["D2"] or ["D60","D61"] (a letter, then up to 3 digits).
+  code_prefixes: {
+    describe: "list of procedure code beginnings, e.g. [\"D2\"] or [\"D60\",\"D61\"]",
+    parse(v) {
+      const list = Array.isArray(v) ? v : String(v).split(",");
+      const clean = list.map((c) => String(c).trim().toUpperCase()).filter(Boolean);
+      if (!clean.length || clean.length > 20) throw new Error("must list 1-20 code beginnings");
+      for (const c of clean) if (!/^[A-Z][0-9]{0,3}$/.test(c)) throw new Error(`"${c}" is not the start of a procedure code (a letter, then up to 3 digits)`);
+      return clean.map((c) => `'${c}'`).join(",");
+    },
+  },
   ids: {
     describe: "list of positive whole numbers",
     parse(v) {
@@ -203,6 +214,34 @@ function xrayRow(r) {
 }
 
 // ------------------------------------------------------------------ catalog
+
+/**
+ * Unscheduled treatment (issue #66): what unscheduled_treatment, unscheduled_by_patient and
+ * unscheduled_totals all count, so the list, the patient rows and the totals always agree.
+ */
+// 'D2','D60' (checked by the code_prefixes type) → pc.ProcCode LIKE 'D2%' OR pc.ProcCode LIKE 'D60%'
+const prefixLike = (list) => list.split(",").map((q) => `pc.ProcCode LIKE '${q.slice(1, -1)}%'`).join(" OR ");
+
+function unscheduledFromWhere(p) {
+  return `FROM procedurelog pl
+JOIN patient p ON p.PatNum = pl.PatNum
+JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum
+LEFT JOIN provider pr ON pr.ProvNum = pl.ProvNum
+LEFT JOIN definition d ON d.DefNum = pl.Priority
+WHERE pl.ProcStatus = 1 AND p.PatStatus = 0
+  AND NOT EXISTS (SELECT 1 FROM appointment a WHERE a.AptNum = pl.AptNum AND a.AptStatus = 1 AND a.AptDateTime >= CURDATE())${and(p.include_hygiene !== "true" && `pc.ProcCode NOT IN (${p.hygiene_codes})`)}${and(p.provider && `pl.ProvNum = ${p.provider}`)}${and(p.codes && `pc.ProcCode IN (${p.codes})`)}${and(p.code_prefixes && `(${prefixLike(p.code_prefixes)})`)}${and(p.min_fee && `${PROD} >= ${p.min_fee}`)}${and(p.patients && `pl.PatNum IN (${p.patients})`)}`;
+}
+
+const UNSCHEDULED_FILTERS = {
+  provider: { type: "id" },
+  codes: { type: "codes" },
+  code_prefixes: { type: "code_prefixes" },
+  min_fee: { type: "money" },
+  min_total: { type: "money" },
+  hygiene_codes: { type: "codes", default: DEFAULT_HYGIENE_CODES },
+  include_hygiene: { type: enumType("true", "false"), default: "false" },
+  patients: { type: "ids" },
+};
 
 const REPORTS = {
   production_by_provider: {
@@ -518,10 +557,11 @@ ORDER BY lc.DateTimeCreated, lc.LabCaseNum LIMIT ${Math.min(Math.max(Number(p.li
   unscheduled_treatment: {
     category: "treatment",
     description:
-      "Treatment-planned procedures that are not on a scheduled (future) appointment, for active patients. Hygiene codes are left out unless include_hygiene=true; hygiene_codes sets that list. min_fee filters single procedures, min_total filters patients by their unscheduled total.",
+      "Treatment-planned procedures that are not on a scheduled (future) appointment, for active patients, one row per procedure. Hygiene codes are left out unless include_hygiene=true; hygiene_codes sets that list. codes or code_prefixes (e.g. D2 = restorative) keep only those procedures. min_fee filters single procedures, min_total filters patients by their unscheduled total. Stops at limit (truncated: true): for whole-office lists use unscheduled_by_patient, for totals unscheduled_totals.",
     params: {
       provider: { type: "id" },
       codes: { type: "codes" },
+      code_prefixes: { type: "code_prefixes" },
       min_fee: { type: "money" },
       min_total: { type: "money" },
       hygiene_codes: { type: "codes", default: DEFAULT_HYGIENE_CODES },
@@ -532,13 +572,7 @@ ORDER BY lc.DateTimeCreated, lc.LabCaseNum LIMIT ${Math.min(Math.max(Number(p.li
     columns: ["PatNum", "LName", "FName", "ProcNum", "ProcCode", "Descript", "ToothNum", "Surf", "Fee", "DateTP", "Priority", "PatientTotal", "PatientOldestDateTP", "AsOf"],
     sql: (p) => `SELECT pl.PatNum, p.LName, p.FName, pl.ProcNum, pc.ProcCode, pc.Descript, pl.ToothNum, pl.Surf,
   ROUND(${PROD}, 2) AS Fee, pl.ProvNum, pr.Abbr AS Provider, pl.DateTP, IFNULL(d.ItemName, '') AS Priority, pl.AptNum, CURDATE() AS AsOf
-FROM procedurelog pl
-JOIN patient p ON p.PatNum = pl.PatNum
-JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum
-LEFT JOIN provider pr ON pr.ProvNum = pl.ProvNum
-LEFT JOIN definition d ON d.DefNum = pl.Priority
-WHERE pl.ProcStatus = 1 AND p.PatStatus = 0
-  AND NOT EXISTS (SELECT 1 FROM appointment a WHERE a.AptNum = pl.AptNum AND a.AptStatus = 1 AND a.AptDateTime >= CURDATE())${and(p.include_hygiene !== "true" && `pc.ProcCode NOT IN (${p.hygiene_codes})`)}${and(p.provider && `pl.ProvNum = ${p.provider}`)}${and(p.codes && `pc.ProcCode IN (${p.codes})`)}${and(p.min_fee && `${PROD} >= ${p.min_fee}`)}${and(p.patients && `pl.PatNum IN (${p.patients})`)}
+${unscheduledFromWhere(p)}
 ORDER BY p.LName, p.FName, pl.PatNum, pl.DateTP, pl.ProcNum LIMIT ${cap(p.limit)}`,
     post(rows, p) {
       const totals = new Map();
@@ -552,6 +586,34 @@ ORDER BY p.LName, p.FName, pl.PatNum, pl.DateTP, pl.ProcNum LIMIT ${cap(p.limit)
         .map((r) => ({ ...r, Fee: Number(r.Fee), DateTP: dateOnly(r.DateTP), AsOf: dateOnly(r.AsOf), PatientTotal: totals.get(r.PatNum), PatientOldestDateTP: oldest.get(r.PatNum) || null }))
         .filter((r) => p.min_total === undefined || r.PatientTotal >= p.min_total);
     },
+  },
+
+  unscheduled_by_patient: {
+    category: "treatment",
+    description:
+      "Unscheduled treatment, one row per patient (issue #66): how many procedures, their total, the oldest plan date and the codes. Same filters as unscheduled_treatment. Use this for lists; it fits every patient where the per-procedure list would stop at its limit.",
+    params: { ...UNSCHEDULED_FILTERS, limit: { type: "int", default: 5000 } },
+    columns: ["PatNum", "LName", "FName", "Procedures", "Total", "OldestDateTP", "Codes", "AsOf"],
+    sql: (p) => `SELECT pl.PatNum, p.LName, p.FName, COUNT(*) AS Procedures, ROUND(SUM(${PROD}), 2) AS Total, MIN(pl.DateTP) AS OldestDateTP,
+  GROUP_CONCAT(DISTINCT pc.ProcCode ORDER BY pc.ProcCode SEPARATOR ',') AS Codes, CURDATE() AS AsOf
+${unscheduledFromWhere(p)}
+GROUP BY pl.PatNum, p.LName, p.FName${p.min_total !== undefined ? `
+HAVING Total >= ${p.min_total}` : ""}
+ORDER BY p.LName, p.FName, pl.PatNum LIMIT ${cap(p.limit)}`,
+    post: (rows) => rows.map((r) => ({ ...r, Procedures: Number(r.Procedures), Total: round2(r.Total), OldestDateTP: dateOnly(r.OldestDateTP), Codes: r.Codes ? String(r.Codes).split(",") : [], AsOf: dateOnly(r.AsOf) })),
+  },
+
+  unscheduled_totals: {
+    category: "treatment",
+    description: "Unscheduled treatment totals (issue #66): patients, procedures and dollars, never cut off by a row limit. Same filters as unscheduled_treatment.",
+    params: { ...UNSCHEDULED_FILTERS },
+    columns: ["Patients", "Procedures", "Total", "AsOf"],
+    sql: (p) => `SELECT COUNT(*) AS Patients, IFNULL(SUM(x.n), 0) AS Procedures, ROUND(IFNULL(SUM(x.t), 0), 2) AS Total, CURDATE() AS AsOf
+FROM (SELECT pl.PatNum, COUNT(*) AS n, SUM(${PROD}) AS t
+${unscheduledFromWhere(p)}
+GROUP BY pl.PatNum${p.min_total !== undefined ? `
+HAVING t >= ${p.min_total}` : ""}) x`,
+    post: (rows) => rows.map((r) => ({ Patients: Number(r.Patients), Procedures: Number(r.Procedures), Total: round2(r.Total), AsOf: dateOnly(r.AsOf) })),
   },
 
   finder_patients: {
@@ -1025,7 +1087,7 @@ function parseReportParams(name, input = {}, { partial = false } = {}) {
 function rawValue(type, sql) {
   if (type === TYPES.date) return sql.slice(1, -1);
   if (type === TYPES.id || type === TYPES.int || type === TYPES.money) return Number(sql);
-  if (type === TYPES.codes) return sql.split(",").map((c) => c.slice(1, -1));
+  if (type === TYPES.codes || type === TYPES.code_prefixes) return sql.split(",").map((c) => c.slice(1, -1));
   if (type === TYPES.ids) return sql.split(",").map(Number);
   return sql;
 }
@@ -1073,11 +1135,14 @@ async function runReport(od, name, input = {}, { limit } = {}) {
   const { def, values, raw } = parseReportParams(name, input);
   const result =
     od && typeof od.fakeReportRows === "function" ? await od.fakeReportRows(name, raw, { limit }) : await od.shortQuery(labelSql(name, raw, def.sql(values)), { limit });
+  // A report that reached its own LIMIT is cut off too (issue #66): say so, so pages can
+  // show "the first N" and never present part of a list as all of it.
+  const hitLimit = def.params.limit && values.limit !== undefined && result.rows.length >= cap(values.limit);
   let rows = def.post ? def.post(result.rows, raw) : result.rows;
   // Only the columns the pages use leave the gateway (issue #6: minimal data).
   const cols = (def.columnsFor && def.columnsFor(raw)) || def.columns;
   if (cols) rows = rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c] === undefined ? null : r[c]])));
-  return { rows, truncated: !!result.truncated };
+  return { rows, truncated: !!result.truncated || !!hitLimit, ...(hitLimit ? { limit: cap(values.limit) } : {}) };
 }
 
 function typeOf(spec) {
