@@ -9,7 +9,7 @@ The **Insurance** module of the Dental Office Suite (TDC Office). The front desk
 - **See a benefit breakdown** for any patient: plans, annual maximum used and left, deductible, coverage %, x-ray limits with the next covered date, and an estimated patient portion for planned treatment.
 - **Print a sheet for the patient.** One page in plain words with the practice's name and logo. It always ends with: *"This sheet is for reference only. It is an estimate based on the information we have, not a guarantee of payment. Please contact your insurance company to confirm your benefits."*
 - **Mark benefits verified** after calling the insurer. This adds a commlog "Benefits verified 12/1 by …".
-- **History**: who confirmed what, and when. No documents or photos are kept.
+- **History**: who confirmed what, when, and how long Claude took to read it ("read in 4 s"). No documents or photos are kept.
 - **Benefits left** looks the same as in every other module (DESIGN.md §5): amber below $500 (change it with `INSURANCE_LOW`), green otherwise.
 - A home-screen tile, **Insurance to verify**: patients on the next clinic day whose benefits weren't checked in the last 30 days.
 
@@ -30,13 +30,21 @@ Copied from Voice Charting's design, and in places stricter:
 
 | | |
 |---|---|
-| ✅ Works now, on the demo | Full breakdown (every plan, maximum, deductible met, coverage %, limits, how many patients share a plan), print sheet, reading cards, booklets and EOBs, the check and compare screens, history, tile. Insurance's own gateway key |
-| ✅ Saving to Open Dental | With the Connector's insurance tools (core 0.31.0, tested live by the Connector on PatNum 8133). Every Confirm is tested in CI against the demo Open Dental, read back included. **In the office, Confirm writes only to PatNum 8133** until Ryan has tried it there and says otherwise |
+| ✅ In use at TDC (v0.5.0) | Full breakdown (every plan, maximum, deductible met, coverage %, limits, how many patients share a plan), print sheet, reading cards, booklets and EOBs in one quick Claude call, the check and compare screens, history, tile. Insurance's own gateway key |
+| ✅ Saving to Open Dental | With the Connector's insurance tools (core 0.34.0). Tested live on PatNum 8133 in the office (card, booklet, Mark benefits verified), and every Confirm runs in CI against the demo Open Dental, read back included. **Confirm writes to any patient** (Ryan, 2026-12-02) |
 | 🔜 Phase 2 (Ryan picks a service) | **Check with insurer**: live benefits from an eligibility service, shown in the same breakdown |
 
 ## Install
 
-In the office it runs in Docker on the TrueNAS box, as part of the one-file install. See **INSTALL.md** in [TDC-Office-Installer](https://github.com/MULLET156/TDC-Office-Installer). Nobody edits settings by hand: the Anthropic key is entered in **Dashboard → Settings → Connections**, and the module secret and gateway key arrive automatically. To run it alone while it's being built, use [`truenas/compose.yaml`](truenas/compose.yaml).
+In the office it runs in Docker on the TrueNAS box (`ghcr.io/mullet156/tdc-insurance`, port 3108 on 127.0.0.1, data in `dental-office-suite/insurance`), as part of the one-file install. See **INSTALL.md** in [TDC-Office-Installer](https://github.com/MULLET156/TDC-Office-Installer).
+
+Nobody edits settings by hand:
+- the **Anthropic key** is entered in **Dashboard → Settings → Connections** (Claude card, ticked "OK for patient information");
+- the module secret and gateway key arrive automatically in `module-settings/insurance/module.env` when Insurance is switched on in **Dashboard → Settings → Modules**.
+
+**Updates:** Insurance updates itself at night when a new version is released. To update now: **Dashboard → Settings → Updates → Update now**. Afterwards, **Insurance → Settings → Test Claude** checks the key and model with an invented card.
+
+To run it alone, use [`truenas/compose.yaml`](truenas/compose.yaml).
 
 ## How to test (Windows, on your own PC, with the demo database)
 
@@ -63,10 +71,11 @@ You need **Node.js 20 or newer** ([nodejs.org](https://nodejs.org), the LTS butt
 
    Save and close.
 3. **Start it:** double-click **`start.cmd`** (or type `npm start`). It should say *"Open Dental: the demo database."*
-4. **See it through the Dashboard.** Pages need the Dashboard's header and login. Add Insurance in **Dashboard → Settings → Modules** with the address `http://127.0.0.1:3108`, then open it from **Apps**.
+4. **See it through the Dashboard.** Pages need the Dashboard's header and login. Add Insurance in **Dashboard → Settings → Modules** with the address `http://127.0.0.1:3108`, then open it from the module bar (or **Alt + 4**, or **Ctrl + K** → Insurance).
 5. **Try it**, with invented demo patients only:
    - Search "a", open a patient, and look at the breakdown. **Print for patient** should end with the reference-only notice.
-   - **Read a card**: photograph any made-up card (never a real patient's card on the demo). Check the fields, then try **Confirm**. Until the Connector's tools exist, it says *"Saving to Open Dental waits for the Connector…"* and writes nothing.
+   - **Read a card**: photograph any made-up card (never a real patient's card on the demo). Check the fields, then tap **Confirm**: it saves to the demo Open Dental and shows each field read back with ✓.
+   - **History** shows the Confirm and "read in N s".
 6. **Automatic tests:** `npm test` (no network needed, invented data only).
 
 ## For developers
