@@ -513,3 +513,17 @@ test('WRITE_PATNUMS: empty means all patients; a list limits it', () => {
   assert.deepEqual(parseWritePatNums('8133, 42'), [8133, 42]);
   assert.throws(() => parseWritePatNums('x'));
 });
+
+test('reading uses low thinking effort; History shows the read time only (#12)', async (t) => {
+  const claude = fakeClaude({ record_benefits: BOOKLET_ANSWER });
+  const a = await startApp(t, { claude });
+  const { url } = JSON.parse((await a.request('POST', '/patient/8133/read', { body: { kind: 'booklet', text: 'Invented.' } })).text);
+  assert.deepEqual(claude.calls[0].output_config, { effort: 'low' });
+  assert.equal(claude.calls.length, 1);
+  const id = draftIdFrom(url);
+  const d = a.store.getDraft(id);
+  assert.ok(Number.isInteger(d.readSeconds) && d.readSeconds >= 1);
+  await a.request('POST', `/draft/${id}`, { body: `version=${d.version}&action=discard` });
+  const h = await a.request('GET', '/history');
+  assert.match(h.text, /read in \d+ s/);
+});
