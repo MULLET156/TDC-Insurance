@@ -85,7 +85,8 @@
     const plan = form.querySelector('select[name=planNum]');
     if (!file && !text) { say('Add a photo or file first.'); return; }
     btn.disabled = true;
-    say('Reading… this takes about 10–30 seconds.');
+    say('Reading…');
+    const slow = setTimeout(() => say('Still reading… a long booklet takes a little longer.'), 12000);
     try {
       const payload = { kind: wrap.dataset.kind, planNum: plan ? plan.value : undefined };
       if (file) {
@@ -108,6 +109,8 @@
     } catch (err) {
       say(err.message);
       btn.disabled = false;
+    } finally {
+      clearTimeout(slow);
     }
   });
 })();

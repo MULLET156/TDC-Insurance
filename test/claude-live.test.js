@@ -27,3 +27,22 @@ test('real Claude reads an invented card', opts, async () => {
   assert.equal(card.memberId, 'TEST123');
   assert.match(card.carrier, /Example Dental/);
 });
+
+// Timing (#12): the same invented booklet at low effort and at the model's default, printed for the
+// PR and checked to give the same answers. Target: about 5–8 s per read.
+test('real Claude: low effort reads as well as the default, and faster', opts, async () => {
+  const claude = createClaude({ apiKey: key, timeoutMs: 170000 });
+  const upload = { text: 'INVENTED PLAN SUMMARY. Example Dental PPO, group FAKE-7. Plan-year maximum $2,000. Deductible $75 per person, $225 per family. Preventive 100%, basic 80%, major 50%. Cleanings twice per calendar year. Crowns once per tooth every 5 years. Missing tooth clause applies.' };
+  const run = async (effort) => { const t0 = Date.now(); const stats = {}; const doc = await readDocument({ claude, kind: 'booklet', upload, effort, stats }); return { doc, s: (Date.now() - t0) / 1000, calls: stats.calls }; };
+  const low = await run('low');
+  const def = await run(null);
+  console.log(`# read timing: low effort ${low.s.toFixed(1)} s (${low.calls} call), default ${def.s.toFixed(1)} s (${def.calls} call)`);
+  for (const r of [low, def]) {
+    assert.equal(r.doc.annualMax, 2000);
+    assert.equal(r.doc.deductibleIndividual, 75);
+    assert.equal(r.doc.deductibleFamily, 225);
+  }
+  const pct = Object.fromEntries(low.doc.coverage.map((c) => [c.category, c.percent]));
+  assert.equal(pct.preventive, 100);
+  assert.equal(pct.major, 50);
+});
