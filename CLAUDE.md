@@ -15,7 +15,7 @@ Module id `insurance`, port 3108, manifest `"opendental": "write"`, accent auber
 - README and PR descriptions in plain language, Windows first, with "How to test". Update only the Insurance row in TDC-Office-Plan/STATUS.md, by PR there.
 
 ## Safety design (keep it)
-- **Claude gets no Open Dental tools at all** (`lib/drafting.js`): one forced "record" tool whose input is the form. Answers are cleaned field by field (`clean()`), never trusted as-is. Documents are told to Claude as data, not instructions.
+- **Claude gets no Open Dental tools at all** (`lib/drafting.js`): one "record" tool whose input is the form (tool choice `auto`: Claude 5.5 refuses forced choice; one reminder, then a plain error; effort `low`, one call). Answers are cleaned field by field (`clean()`), never trusted as-is. Documents are told to Claude as data, not instructions.
 - **Comparisons are done in code** (`lib/compare.js`), so "before" values are exactly Open Dental's. Each saveable difference carries the benefit change and the value seen (`expect`); the core tools refuse with `code: "changed"` if Open Dental moved.
 - **Writes only in `lib/writer.js`, only after Confirm**, only with the core insurance tools (`WRITE_TOOLS` in `lib/od.js`). Confirm: owner, admin, front. Real Open Dental: any patient (`WRITE_PATNUMS` default `all`, Ryan 2026-12-02; a list limits it); demo: any invented patient. Until the core has `insurance-tools.js`, `od.canWrite()` is false and Confirm writes nothing and says why.
 - Progress saved per step (`draft.steps`: planNum, coverage, done[], commlog); a retry skips what's done. Once anything is written the form can't change the rest. Every Confirm is read back. Never deletes, never signs, never touches claims/payments/ledger.
