@@ -275,12 +275,12 @@ function tmpDir(t) {
 }
 
 /** The module on a random port, wired to the fakes. */
-async function startApp(t, { gateway = fakeGateway(), claude = fakeClaude(), writeTools = true, demoOnly = true, writePatNums = [8133] } = {}) {
+async function startApp(t, { gateway = fakeGateway(), claude = fakeClaude(), writeTools = true, demoOnly = true, writePatNums = [8133], appOpts = {} } = {}) {
   const dir = tmpDir(t);
   const od = createOd({ url: 'http://127.0.0.1:8787', key: GW_KEY, fetch: gateway.fetch, buildInsuranceTools: writeTools ? gateway.buildInsuranceTools : null });
   const store = createStore({ dir });
   const logs = [];
-  const app = createApp({ secret: SECRET, demoOnly, od, claude: createClaude({ apiKey: 'test-key', fetch: claude.fetch }), store, writePatNums, log: (l) => logs.push(l), today: () => TODAY });
+  const app = createApp({ secret: SECRET, demoOnly, od, claude: createClaude({ apiKey: 'test-key', fetch: claude.fetch }), store, writePatNums, log: (l) => logs.push(l), today: () => TODAY, ...appOpts });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   await app.start();
   t.after(() => { app.stop(); app.server.close(); });
