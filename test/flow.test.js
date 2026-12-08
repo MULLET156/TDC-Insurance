@@ -527,3 +527,27 @@ test('reading uses low thinking effort; History shows the read time only (#12)',
   const h = await a.request('GET', '/history');
   assert.match(h.text, /read in \d+ s/);
 });
+
+test('gateway not up yet at start: retried within seconds, not logged as paused (#21)', async (t) => {
+  const g = fakeGateway();
+  g.o.down = true;
+  const a = await startApp(t, { gateway: g, appOpts: { retryMs: 40, retryWindowMs: 5000 } });
+  assert.ok(a.app.state.paused);
+  g.o.down = false;
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(a.app.state.paused, '');
+  assert.equal((await a.request('GET', '/patient/101')).status, 200);
+  assert.ok(!a.logs.some((l) => /"paused"/.test(l)), a.logs.join('\n'));
+});
+
+test('gateway down past the window: logged once, then "resumed" when it is back (#21)', async (t) => {
+  const g = fakeGateway();
+  g.o.down = true;
+  const a = await startApp(t, { gateway: g, appOpts: { retryMs: 20, retryWindowMs: 60 } });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(a.logs.filter((l) => /"paused"/.test(l)).length, 1);
+  g.o.down = false;
+  await a.app.checkStage();
+  assert.equal(a.app.state.paused, '');
+  assert.ok(a.logs.some((l) => /"resumed"/.test(l)));
+});
